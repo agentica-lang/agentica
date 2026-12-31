@@ -328,7 +328,7 @@ function. `run`, `test` and `compile` reach it through `emit`
   (`pkg/NAME@VERSION/...`, `std/...`); the caller decides what a user sees.
 - `emit(program, marks, version) -> Output` writes the C of the marked functions
   that bytecode enters (a loop or a recursion, their own or of a callee) and of
-  what they call. The library holds a hash of the code of each
+  what they call. The library holds a hash of their code
   (`fingerprint.agc`, and the same in `vm/aot_library.c`). A program made with
   the kept code of its modules has no bodies: `bodies.agc` reads those of the
   kernels back from the encoded code. The contract with the VM is

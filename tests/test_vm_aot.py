@@ -696,12 +696,12 @@ def test_a_library_that_does_not_fit_is_refused_and_the_program_runs(build, tmp_
     source = with_main(program(BUSY), "", "  puts(busy(5000))\n")
     good = build(source)
     text = (good.bytecode.parent / "program.c").read_text()
-    key = re.search(r"\{1, (\d+), (\d+), \{(\d+),", text)
-    registers, instructions, first = key.groups()
+    code = re.search(r"  \{(\d+), ", text)
+    key = re.search(r"\{(\d+)u, 0\}", text)
     row = "agc_aot_row(&to[0], points0, 1, enter0)"
 
-    def keyed(*new):
-        return build(source, edit=(key[0], "{%s, %s, %s, {%s," % new)).library
+    def keyed(name, skipped):
+        return build(source, edit=(key[0], "{%su, %s}" % (name, skipped))).library
 
     def table(new):
         return build(source, edit=(row, "agc_aot_row(&to[0], %s)" % new)).library
@@ -716,10 +716,10 @@ def test_a_library_that_does_not_fit_is_refused_and_the_program_runs(build, tmp_
         ("of contract 3 ", build(source, edit=("  AGC_AOT_VERSION, sizeof", "  3, sizeof")).library),
         ("values of 8 bytes", build(source, edit=("AGC_AOT_VERSION, sizeof(agc_aot_value)", "AGC_AOT_VERSION, 8")).library),
         ("another program", build(source, version="0.0.1").library),
-        ("another program", keyed(2, registers, instructions, first)),
-        ("another program", keyed(1, 127, instructions, first)),
-        ("another program", keyed(1, registers, 999, first)),
-        ("another program", keyed(1, registers, instructions, (int(first) + 1) % 256)),
+        ("another program", keyed(int(key[1]) ^ 1, 0)),
+        ("another program", keyed(key[1], 1)),
+        ("another program", keyed(key[1], "UINT32_MAX")),
+        ("another program", build(source, edit=(code[0], "  {%d, " % ((int(code[1]) + 1) % 256))).library),
         ("not of function 0 ", table("points0, 0, enter0")),
         ("not of function 0 ", table("points0, 1, 0 ? enter0 : 0")),
         ("not of function 0 ", build(source, edit=("count != 1", "count != 2")).library),

@@ -40,10 +40,10 @@ typedef struct agc_aot {
    PROGRAM; false with the reason in WHY (AGC_AOT_WHY bytes). */
 bool agc_aot_fits(const agc_program *program, const agc_aot_library *library, char *why);
 
-/* The library of PROGRAM from the kernels that FILL gives for the KEYS, of the functions at FUNCTIONS (COUNT rising
-   indexes), when they are of those functions, else NULL with the reason in WHY. */
-agc_aot *agc_aot_new(const agc_program *program, const agc_aot_key *keys, const uint32_t *functions, uint32_t count,
-                     agc_aot_fill *fill, const agc_trace *trace, char *why);
+/* The library of PROGRAM from the COUNT kernels that FILL gives, of the functions at FUNCTIONS (rising indexes), when
+   each can be of its function, else NULL with the reason in WHY. */
+agc_aot *agc_aot_new(const agc_program *program, const uint32_t *functions, uint32_t count, agc_aot_fill *fill,
+                     const agc_trace *trace, char *why);
 
 /* The kernels of the library in the file at PATH, when it fits and each is of a function of PROGRAM. */
 agc_aot *agc_aot_open(const agc_program *program, const char *path, const agc_trace *trace, char *why);

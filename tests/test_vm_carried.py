@@ -319,13 +319,13 @@ def with_word(image, index, value):
     return image[:at] + struct.pack("<I", value) + image[at + 4:]
 
 
-def test_an_image_with_more_kernels_than_its_count_writes_none(carrier, kernels, tmp_path):
+def test_an_image_with_more_kernels_than_its_count_is_refused(carrier, kernels, tmp_path):
     bytecode, image = kernels(KERNELS)
     [count] = struct.unpack_from("<I", image, HEAD.size + HEAD.unpack_from(image)[1] + 8)
     want = run_vm(bytecode, "--aot=off", env=vm_environment())
     for fewer in (0, count - 1):
         got, trace = traced(carrier.write(bytecode, image=with_word(image, 2, fewer)), tmp_path)
-        assert got == want and got.code == 0 and "run entries" not in trace, (fewer, got, trace)
+        assert got == want and got.code == 0 and "another program" in trace, (fewer, got, trace)
 
 
 def test_an_image_that_is_not_of_the_program_leaves_the_bytecode(carrier, kernels, tmp_path):
@@ -341,20 +341,18 @@ def test_an_image_that_is_not_of_the_program_leaves_the_bytecode(carrier, kernel
     refused += [(head(fill=at), outside) for at in (size, UINT32_MAX)]
     # On x86 code may start at any place.
     refused += [(head(fill=fill + 2), outside)] if platform.machine().lower() in ("aarch64", "arm64") else []
-    end = library + 4 * 3 + 1
+    # The image of a system may end with its table, so the bytes that a second key is read from are added.
+    refused += [(with_word(HEAD.pack(size + 64, library, fill) + block + bytes(64), 2, 2), "another program")]
+    end = library + 4 * 3 + 32 + 1
     refused += [(HEAD.pack(end, library, 0) + block[:end], outside)]
     refused += [(HEAD.pack(1, 0, 0) + block[:1], outside), (head(library=library + 1), "of contract"),
                 (with_word(image, 0, 3), "of contract 3 "), (with_word(image, 1, 8), "values of 8 bytes"),
-                (with_word(image, 2, 2), "another program"),
                 (with_word(image, 2, UINT32_MAX), "4294967295 kernels"), (kernels(KERNELS)[1], "for 2 functions"),
                 (kernels(SMALL, version="0.0.1")[1], "another program")]
     for wrong, why in refused:
         got, trace = traced(carrier.write(bytecode, image=wrong), tmp_path)
         assert got == (0, "500\n", ""), (why, got)
         assert re.search("aot image refused why=.*" + why, trace), (why, trace)
-
-    got, trace = traced(carrier.write(bytecode, image=with_word(image, 2, 0)), tmp_path)
-    assert (got, "image taken" in trace, "run entries" in trace) == ((0, "500\n", ""), True, False), trace
 
 
 @pytest.mark.parametrize("option, denied", [("--aot=off", False), ("--sandbox", True), ("--deny-native", True),

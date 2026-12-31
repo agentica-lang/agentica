@@ -32,13 +32,11 @@ static bool is_pass(const agc_program *p, agc_instr in) {
          strcmp(p->builtins[(uint32_t)in.b | ((uint32_t)in.c << 16)]->name, "Task.pass") == 0;
 }
 
-static bool same_function(const agc_program *p, const agc_aot_key *key, const agc_aot_function *k) {
+static bool fits_function(const agc_program *p, const agc_aot_function *k) {
   if (k->function >= p->function_count || k->function == p->entry || !k->enter || !k->points || !k->point_count)
     return false;
   const agc_function *f = &p->functions[k->function];
-  if (key->params != f->params || f->captures || key->registers != f->registers ||
-      key->registers > AGC_AOT_REGISTERS || key->instructions != f->count || k->point_count > f->count ||
-      k->points[0] != 0)
+  if (f->captures || f->registers > AGC_AOT_REGISTERS || k->point_count > f->count || k->points[0] != 0)
     return false;
   for (uint32_t j = 1; j < k->point_count; j++)
     if (k->points[j] <= k->points[j - 1] || k->points[j] >= f->count || !is_pass(p, f->code[k->points[j] - 1]))
@@ -60,8 +58,8 @@ bool agc_aot_fits(const agc_program *program, const agc_aot_library *library, ch
   return true;
 }
 
-agc_aot *agc_aot_new(const agc_program *program, const agc_aot_key *keys, const uint32_t *functions, uint32_t count,
-                     agc_aot_fill *fill, const agc_trace *trace, char *why) {
+agc_aot *agc_aot_new(const agc_program *program, const uint32_t *functions, uint32_t count, agc_aot_fill *fill,
+                     const agc_trace *trace, char *why) {
   agc_aot_function *table = agc_alloc(agc_size_mul((size_t)count + 1, sizeof *table));
   fill(table, count);
   _Atomic(const agc_aot_function *) *kernels =
@@ -71,7 +69,7 @@ agc_aot *agc_aot_new(const agc_program *program, const agc_aot_key *keys, const 
   for (uint32_t j = 0; j < count; j++) {
     agc_aot_function *k = &table[j];
     k->function = functions[j];
-    if (k->function < next || !same_function(program, &keys[j], k)) {
+    if (k->function < next || !fits_function(program, k)) {
       snprintf(why, AGC_AOT_WHY, "its kernel %" PRIu32 " is not of function %" PRIu32 " of the program", j,
                k->function);
       return NULL;

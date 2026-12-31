@@ -43,9 +43,8 @@ def emit(program: Ir.Program, marks: Marks.Marks, version: String) -> Output
   idle = marked.select do |index| !used.include?(index) end
   return Output(c: "", entered: [], idle: idle, refused: found.refused) if entered.empty?
 
-  codes = Fingerprint.of(program, kernels, entered, version)
-  keys = entered.map do |index| key_text(kernels[index], codes[index]) end
-  text = file_text(numbered(found.fits.select do |index| used.include?(index) end, kernels, entered), keys)
+  head = head_text(Fingerprint.of(program, kernels, entered, version), Fingerprint.keys(program, entered))
+  text = file_text(numbered(found.fits.select do |index| used.include?(index) end, kernels, entered), head)
   Output(c: text, entered: entered, idle: idle, refused: found.refused)
 end
 
@@ -175,8 +174,8 @@ def units_of(indexes: List[Int], kernels: Map[Int, Kernel.Kernel]) -> Map[Int, U
   units
 end
 
-# keys has the key of each entered function.
-def file_text(from: Numbered, keys: List[String]) -> String
+# head is the text of the agc_aot_library.
+def file_text(from: Numbered, head: String) -> String
   units = units_of(from.kernels.keys, from.kernels)
   entered = from.entered
   own = units.keys.sort.select do |index| units[index].members[0].index == index end
@@ -190,7 +189,7 @@ def file_text(from: Numbered, keys: List[String]) -> String
     parts = parts.push(entry_text(units[index], index))
   end
 
-  parts.push(table_text(units, entered, keys)).join("\n")
+  parts.push(head).push(table_text(units, entered)).join("\n")
 end
 
 # The C name of a function: its number makes it one of a kind, and the start of its name is for a person who reads it.
@@ -467,29 +466,27 @@ end
 
 def member(unit: Unit, index: Int) -> Kernel.Kernel = unit.members.select { |kernel| kernel.index == index }.first
 
-# The agc_aot_key of a function.
-def key_text(kernel: Kernel.Kernel, code: Bytes) -> String
+def head_text(code: Bytes, keys: List[Fingerprint.Key]) -> String
   bytes = code.to_a.map do |byte| "#{byte}" end
-  "    {#{kernel.function.params}, #{kernel.function.slots}, #{kernel.code.size}, {#{bytes.join(", ")}}},"
+  found = keys.map do |key| "    {#{key.name}u, #{key.skipped}}," end
+  (
+    [
+      "AGC_AOT_EXPORT const agc_aot_library agentica_aot = {",
+      "  AGC_AOT_VERSION, sizeof(agc_aot_value), #{keys.size},",
+      "  {#{bytes.join(", ")}},",
+      "  {",
+    ]
+      .concat(found)
+      .concat(["  },", "};", ""])
+      .join("\n")
+  )
 end
 
-def table_text(units: Map[Int, Unit], entered: List[Int], keys: List[String]) -> String
+def table_text(units: Map[Int, Unit], entered: List[Int]) -> String
   lines = [
-    "AGC_AOT_EXPORT const agc_aot_library agentica_aot = {",
-    "  AGC_AOT_VERSION, sizeof(agc_aot_value), #{entered.size},",
-    "  {",
+    "AGC_AOT_EXPORT void agentica_aot_fill(agc_aot_function *to, uint32_t count) {",
+    "  if (count != #{entered.size}) return;",
   ]
-
-  lines = (
-    lines.concat(keys)
-      .concat([
-        "  },",
-        "};",
-        "",
-        "AGC_AOT_EXPORT void agentica_aot_fill(agc_aot_function *to, uint32_t count) {",
-        "  if (count != #{entered.size}) return;",
-      ])
-  )
 
   for at in 0...entered.size
     index = entered[at]

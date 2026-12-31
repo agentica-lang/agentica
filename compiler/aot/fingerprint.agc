@@ -1,6 +1,7 @@
-## What ties a kernel to its function: the SHA-256 of the code that it is made from, with the version of Agentica,
-## whose translator may write other C. An edit of a comment, or of a function that it does not call, changes nothing.
-## vm/agentica_aot.h ("Loading") has the layout, and vm/aot_library.c makes the same hash from the loaded program.
+## What ties a library to a program: the SHA-256 of the code that its kernels are made from, with the version of
+## Agentica, whose translator may write other C, and what finds the function of each. An edit of a comment, or of a
+## function that no kernel calls, changes nothing. vm/agentica_aot.h ("Loading") has the layout, and vm/aot_library.c
+## makes the same from the loaded program.
 
 import Wire from "../bytecode/bytecode_bytes"
 import {OPCODES, PAIR_OPS} from "../bytecode/bytecode_tables"
@@ -9,37 +10,52 @@ import {prelude_name} from "../syntax/prelude_name"
 import Types from "../syntax/types"
 import Kernel from "kernel"
 
-## The hash of each function of `entered`, by its index. kernels has them and all that they call.
-def of(program: Ir.Program, kernels: Map[Int, Kernel.Kernel], entered: List[Int], version: String) -> Map[Int, Bytes]
-  coded: Map[Int, List[Piece]] = {}
-  found: Map[Int, Bytes] = {}
-  for root in entered
-    parts = [Bytes.concat([text(version), text(Types.display_name(program.functions[root].name))])]
-    order = [root]
-    places = {root: 1}
-    at = 0
-    while at < order.size
-      index = order[at]
-      at += 1
-      if !coded.has_key?(index)
-        coded = coded.put(index, pieces(program, kernels[index]))
+## What finds a function in the table: the hash of its name, and how many functions with that name are between the key
+## before and this one.
+struct Key
+  name: Int
+  skipped: Int
+end
+
+## The hash of the kernels of the functions `entered`. kernels has them and all that they call.
+def of(program: Ir.Program, kernels: Map[Int, Kernel.Kernel], entered: List[Int], version: String) -> Bytes
+  parts = [text(version), number(entered.size)]
+  order = entered
+  places: Map[Int, Int] = {}
+  for index in entered
+    places = places.put(index, places.size + 1)
+  end
+
+  at = 0
+  while at < order.size
+    for piece in pieces(program, kernels[order[at]])
+      parts = parts.push(piece.bytes)
+      next if piece.callee.none?
+
+      callee = piece.callee.unwrap!
+      if !places.has_key?(callee)
+        order = order.push(callee)
+        places = places.put(callee, order.size)
       end
 
-      for piece in coded[index]
-        parts = parts.push(piece.bytes)
-        next if piece.callee.none?
-
-        callee = piece.callee.unwrap!
-        if !places.has_key?(callee)
-          order = order.push(callee)
-          places = places.put(callee, order.size)
-        end
-
-        parts = parts.push(number(places[callee]))
-      end
+      parts = parts.push(number(places[callee]))
     end
 
-    found = found.put(root, OpenSSL.Digest.sha256(Bytes.concat(parts)))
+    at += 1
+  end
+
+  OpenSSL.Digest.sha256(Bytes.concat(parts))
+end
+
+## The keys of the functions `entered`, which rise.
+def keys(program: Ir.Program, entered: List[Int]) -> List[Key]
+  found: List[Key] = []
+  from = 0
+  for index in entered
+    name = Types.display_name(program.functions[index].name)
+    skipped = (from...index).to_a.count do |at: Int| named?(program.functions[at].name, name) end
+    found = found.push(Key(name: name_hash(name), skipped: skipped))
+    from = index + 1
   end
 
   found
@@ -51,6 +67,17 @@ private
 struct Piece
   bytes: Bytes
   callee: Optional[Int] = none
+end
+
+def named?(linked: String, name: String) -> Bool = linked.end_with?(name) and Types.display_name(linked) == name
+
+def name_hash(name: String) -> Int
+  hash = 0
+  for byte in name.bytes.to_a
+    hash = (hash * 16_777_619 + byte) % 4_294_967_296
+  end
+
+  hash
 end
 
 def pieces(program: Ir.Program, kernel: Kernel.Kernel) -> List[Piece]

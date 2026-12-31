@@ -733,18 +733,19 @@ rules of the cache, `compile -o` and the notices are in `site/content/cli.md`
   (`--aot-library`, which `agentica run` does not take); `run -- F.agcb` looks
   beside the file. It is a file of its own, not a section of the bytecode: a
   `.agcb` runs on any system, a library on one.
-- **Loading.** The library has a key for each kernel: a hash of the code of its
-  function and of all that it calls, with the Agentica version, and no function
-  number. So an edit elsewhere in the program keeps the library, and a library
-  that is taken never has other code than the bytecode. `vm/aot_library.c` opens
-  the library and finds the function of each key; it calls nothing of the
-  library before the version, the value size and all keys fit. `vm/aot.c` then
-  has the table filled, checks it and keeps the kernels by function index
-  (`rt->aot`). Any failure leaves the
-  program as bytecode, with a reason in the `aot` trace. No library is taken by
-  the front end, in a session, by a process with more rights than its user, with
-  `--aot=off`, any `--deny-*` flag or `--sandbox`, or when one scheduler runs on
-  a main thread with less stack than `AGC_AOT_STACK` and a bit more.
+- **Loading.** The library has a hash of the code that its kernels are made from
+  (their functions and all that these call), with the Agentica version, and a
+  key for each kernel that finds its function by name. It has no function
+  number, so an edit elsewhere in the program keeps the library, and one that is
+  taken never has other code than the bytecode. `vm/aot_library.c` opens the
+  library, finds the functions and makes the hash, which reads each function at
+  most once; it calls nothing of the library before all of that fits. `vm/aot.c`
+  then has the table filled, checks it and keeps the kernels by function index
+  (`rt->aot`). Any failure leaves the program as bytecode, with a reason in the
+  `aot` trace. No library is taken by the front end, in a session, by a process
+  with more rights than its user, with `--aot=off`, any `--deny-*` flag or
+  `--sandbox`, or when one scheduler runs on a main thread with less stack than
+  `AGC_AOT_STACK` and a bit more.
 - **The image.** `FrontEnd.kernel_image(path)` gives the front end the code of a
   library as one block, for a program that will carry its kernels
   (`vm/aot_image.c`, `agc_aot_image` in `vm/services.h`). The system's loader

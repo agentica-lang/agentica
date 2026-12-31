@@ -1,6 +1,6 @@
 /*
  * The opening of a library of kernels (vm/agentica_aot.h, "Loading"), by the system's loader, and of the image of one
- * (vm/aot_image.c), in pages like those of the JIT's code; and the hashes that tie its kernels to functions of the
+ * (vm/aot_image.c), in pages like those of the JIT's code; and the hash that ties its kernels to functions of the
  * program. Driver, not a layer: it joins the adapters of the libraries and of the hashes to vm/aot.c, which checks the
  * table. Design: docs/vm/05-values-execution-builtins.md §6.5.
  */
@@ -25,7 +25,7 @@ typedef struct {
   uint8_t bytes[1024];
 } feed;
 
-/* The functions of one hash in their order, and the place there of each function of the program, from 1. */
+/* The functions of the hash in their order, and the place there of each function of the program, from 1. */
 typedef struct {
   uint32_t *order, *places;
   uint32_t count;
@@ -48,14 +48,22 @@ static void add_text(feed *to, const char *text, size_t size) {
 }
 
 /* The name as `Types.display_name` gives it: without the `@N::` of its module. */
-static void add_name(feed *to, const agc_string *name) {
-  size_t at = name->bytes && name->data[0] == '@' ? 1 : 0;
-  while (at && at < name->bytes && name->data[at] >= '0' && name->data[at] <= '9') at++;
-  if (at < 2 || name->bytes - at < 2 || name->data[at] != ':' || name->data[at + 1] != ':')
-    at = 0;
-  else
-    at += 2;
-  add_text(to, name->data + at, name->bytes - at);
+static const uint8_t *display_name(const agc_string *name, size_t *size) {
+  const uint8_t *text = (const uint8_t *)name->data;
+  size_t at = name->bytes && text[0] == '@' ? 1 : 0;
+  while (at && at < name->bytes && text[at] >= '0' && text[at] <= '9') at++;
+  at = at < 2 || name->bytes - at < 2 || text[at] != ':' || text[at + 1] != ':' ? 0 : at + 2;
+  *size = name->bytes - at;
+  return text + at;
+}
+
+/* The hash of agc_aot_key.name. */
+static uint32_t name_hash(const agc_string *name) {
+  size_t size;
+  const uint8_t *text = display_name(name, &size);
+  uint32_t hash = 0;
+  for (size_t k = 0; k < size; k++) hash = hash * 16777619u + text[k];
+  return hash;
 }
 
 static uint32_t place_of(reached *seen, uint32_t function) {
@@ -85,7 +93,9 @@ static void add_function(feed *to, const agc_program *p, const agc_function *f, 
       add_text(to, p->builtins[operand]->name, strlen(p->builtins[operand]->name));
     } else if ((op == AGC_OP_CALL || op == AGC_OP_TAIL_CALL) && p->functions[operand].prelude) {
       add_number(to, 0);
-      add_name(to, p->functions[operand].name);
+      size_t size;
+      const uint8_t *name = display_name(p->functions[operand].name, &size);
+      add_text(to, (const char *)name, size);
     } else if (op == AGC_OP_CALL || op == AGC_OP_TAIL_CALL) {
       add_number(to, place_of(seen, operand));
     } else {
@@ -94,57 +104,50 @@ static void add_function(feed *to, const agc_program *p, const agc_function *f, 
   }
 }
 
-/* The hash of agc_aot_key.code for FUNCTION. SEEN has room for every function, with all places 0, and is so after. */
-static bool code_of(const agc_program *p, uint32_t function, reached *seen, uint8_t out[AGC_AOT_CODE]) {
+/* The hash of agc_aot_library.code for kernels of the COUNT functions at FUNCTIONS. Each function is read once. */
+static bool code_of(const agc_program *p, const uint32_t *functions, uint32_t count, uint8_t out[AGC_AOT_CODE]) {
+  size_t size = agc_size_mul((size_t)p->function_count + 1, sizeof(uint32_t));
+  reached seen = {.order = agc_alloc_atomic(size), .places = agc_alloc_atomic(size)};
+  memset(seen.places, 0, size);
   feed to = {.hash = agc_sha256_begin()};
   to.done = to.hash != NULL;
   add_text(&to, AGC_VERSION, sizeof AGC_VERSION - 1);
-  add_name(&to, p->functions[function].name);
-  seen->count = 0;
-  place_of(seen, function);
-  for (uint32_t k = 0; k < seen->count; k++) {
-    add_function(&to, p, &p->functions[seen->order[k]], seen);
-  }
-  for (uint32_t k = 0; k < seen->count; k++) seen->places[seen->order[k]] = 0;
+  add_number(&to, count);
+  for (uint32_t k = 0; k < count; k++) place_of(&seen, functions[k]);
+  for (uint32_t k = 0; k < seen.count; k++) add_function(&to, p, &p->functions[seen.order[k]], &seen);
   flush(&to);
   bool done = to.done && agc_sha256_final(to.hash, out);
   agc_sha256_free(to.hash);
   return done;
 }
 
-/* The function of each of the COUNT keys, rising; NULL when one has none. */
+/* The functions that the COUNT keys name, rising; NULL when one names none. */
 static uint32_t *functions_of(const agc_program *p, const agc_aot_key *keys, uint32_t count) {
-  size_t size = agc_size_mul((size_t)p->function_count + 1, sizeof(uint32_t));
-  reached seen = {.order = agc_alloc_atomic(size), .places = agc_alloc_atomic(size)};
-  uint32_t *functions = agc_alloc_atomic(size), next = 0;
-  memset(seen.places, 0, size);
+  uint32_t *functions = agc_alloc_atomic(agc_size_mul((size_t)count + 1, sizeof *functions)), next = 0;
   for (uint32_t j = 0; j < count; j++) {
-    bool found = false;
-    for (; next < p->function_count && !found; next++) {
-      const agc_function *f = &p->functions[next];
-      uint8_t code[AGC_AOT_CODE];
-      if (next == p->entry || f->prelude || f->params != keys[j].params || f->registers != keys[j].registers ||
-          f->count != keys[j].instructions || !code_of(p, next, &seen, code))
-        continue;
-      found = memcmp(code, keys[j].code, sizeof code) == 0;
-      functions[j] = next;
-    }
-    if (!found) return NULL;
+    uint32_t left = keys[j].skipped;
+    while (next < p->function_count && (name_hash(p->functions[next].name) != keys[j].name || left--)) next++;
+    if (next == p->function_count || next == p->entry || p->functions[next].prelude) return NULL;
+    functions[j] = next++;
   }
   return functions;
 }
 
-static uint32_t *fitting(const agc_program *program, const agc_aot_key *keys, uint32_t count, char *why) {
-  uint32_t *functions = functions_of(program, keys, count);
-  if (!functions) snprintf(why, AGC_AOT_WHY, "it is of another program or release");
-  return functions;
+static uint32_t *fitting(const agc_program *program, const agc_aot_library *library, const agc_aot_key *keys,
+                         char *why) {
+  uint32_t *functions = functions_of(program, keys, library->count);
+  uint8_t code[AGC_AOT_CODE];
+  if (functions && code_of(program, functions, library->count, code) && !memcmp(code, library->code, sizeof code))
+    return functions;
+  snprintf(why, AGC_AOT_WHY, "it is of another program or release");
+  return NULL;
 }
 
-static agc_aot *fill_from(const agc_program *program, const agc_aot_key *keys, const uint32_t *functions,
-                          uint32_t count, const void *code, const agc_trace *trace, char *why) {
+static agc_aot *fill_from(const agc_program *program, const uint32_t *functions, uint32_t count,
+                          const void *code, const agc_trace *trace, char *why) {
   agc_aot_fill *fill;
   memcpy(&fill, &code, sizeof fill);
-  return agc_aot_new(program, keys, functions, count, fill, trace, why);
+  return agc_aot_new(program, functions, count, fill, trace, why);
 }
 
 agc_aot *agc_aot_open(const agc_program *program, const char *path, const agc_trace *trace, char *why) {
@@ -155,10 +158,10 @@ agc_aot *agc_aot_open(const agc_program *program, const char *path, const agc_tr
   /* A library that is then refused stays open: nothing closes one that agc_ffi_symbol opened. */
   const agc_aot_library *library = agc_ffi_symbol(path, "agentica_aot", why, AGC_AOT_WHY);
   if (!library || !agc_aot_fits(program, library, why)) return NULL;
-  const uint32_t *functions = fitting(program, library->keys, library->count, why);
+  const uint32_t *functions = fitting(program, library, library->keys, why);
   if (!functions) return NULL;
   const void *found = agc_ffi_symbol(path, "agentica_aot_fill", why, AGC_AOT_WHY);
-  return found ? fill_from(program, library->keys, functions, library->count, found, trace, why) : NULL;
+  return found ? fill_from(program, functions, library->count, found, trace, why) : NULL;
 }
 
 #ifdef __aarch64__
@@ -187,7 +190,7 @@ agc_aot *agc_aot_open_image(const agc_program *program, const uint8_t *image, si
   }
   agc_aot_key *keys = agc_alloc_atomic(keys_size + 1);
   memcpy(keys, image + keys_at, keys_size);
-  const uint32_t *functions = fitting(program, keys, library.count, why);
+  const uint32_t *functions = fitting(program, &library, keys, why);
   if (!functions) return NULL;
   size_t page = agc_jit_mem_page(), mapped = (head.size + page - 1) / page * page;
   uint8_t *pages = agc_jit_mem_reserve(mapped);
@@ -198,7 +201,7 @@ agc_aot *agc_aot_open_image(const agc_program *program, const uint8_t *image, si
   }
   agc_aot *aot = NULL;
   if (sealed)
-    aot = fill_from(program, keys, functions, library.count, pages + head.fill, trace, why);
+    aot = fill_from(program, functions, library.count, pages + head.fill, trace, why);
   else
     snprintf(why, AGC_AOT_WHY, "the system gives no executable memory");
   if (pages && !aot) agc_jit_mem_unmap(pages, mapped);

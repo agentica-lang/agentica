@@ -498,13 +498,14 @@ static const uint32_t points6[] = {0};
 
 AGC_AOT_EXPORT const agc_aot_library agentica_aot = {
   AGC_AOT_VERSION, sizeof(agc_aot_value), 6,
+  {CODE},
   {
-    {3, 12, 72, {CODE}},
-    {1, 5, 19, {CODE}},
-    {1, 3, 13, {CODE}},
-    {1, 3, 13, {CODE}},
-    {2, 13, 43, {CODE}},
-    {1, 8, 29, {CODE}},
+    {2767014814u, 0},
+    {2382195587u, 0},
+    {214335261u, 0},
+    {2197826612u, 0},
+    {1336529361u, 0},
+    {1222688523u, 0},
   },
 };
 

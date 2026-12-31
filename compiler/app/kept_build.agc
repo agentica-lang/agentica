@@ -234,6 +234,15 @@ def lowered_of(taken: Taken) -> Result[Reuse.Lowered]
   ok(Reuse.Lowered(reads: reads, prelude: prelude))
 end
 
+## `program` with what app/kernels.agc reads of it: its functions, and to make C the bodies of the kernels.
+def with_kernels(program: Ir.Program, units: List[Unit.Unit], marks: Marks.Marks, aot: Env.Aot) -> Result[Ir.Program]
+  case aot
+    Env.Aot.Off -> ok(program)
+    Env.Aot.Denied(_) -> Bodies.with_bodies(program, units, Set.new([]))
+    Env.Aot.Build(_, _, _) -> Bodies.with_bodies(program, units, marks.marked)
+  end
+end
+
 ## The marks of the program, also those in the files that were taken.
 def marks_of(coded: Coded) -> Marks.Marks
   linked = coded.lowered.names.linked
@@ -355,7 +364,7 @@ def compile_linked(program: Linker.Linked, settings: Env.Settings, taken: Taken,
           marks = marks_of(coded)
           lowered = coded.lowered.program
           if !marks.marked.empty?
-            lowered = try Bodies.with_bodies(lowered, coded.encoded.units, marks.marked)
+            lowered = try with_kernels(lowered, coded.encoded.units, marks, settings.aot)
           end
 
           ok(
