@@ -4,6 +4,7 @@ Each case writes a program (one file, or several for the import-alias rules) and
 A rejected program is asserted by its diagnostic code and the source text its range covers; a good one checks clean or
 prints what the rule says. Message and help texts are not asserted (AGENTS.md).
 """
+import itertools
 import json
 import re
 import time
@@ -49,6 +50,18 @@ def tail_if_task(kind, yes, no):
     return main_with("  start(1)\n", "def compute() -> Int = 5\n\ndef start(n: Int) -> " + kind + "\n"
                      "  t = Task.spawn do\n    if n > 1\n      " + yes + "\n    else\n      " + no + "\n    end\n"
                      "  end\n  t\nend\n\n")
+
+
+GIVERS = ("struct Twin[T]\n  a: T\n  b: T\nend\n\ndef small() -> Int8 = 3\n\ndef show[T](x: T) -> T = x\n\n"
+          "def with_lock[T](f: Fn[T]) -> T = f.call()\n\n")
+
+
+def tail_branches(*branches):
+    """A program that gives a Task[Void] whose block is one `if` with these branches, each a list of lines."""
+    heads = ["if n == 0"] + ["elsif n == %d" % at for at in range(1, len(branches) - 1)] + ["else"]
+    lines = [line for head, body in zip(heads, branches) for line in [head, *("  " + text for text in body)]]
+    return GIVERS + main_with("  start(1)\n", "def start(n: Int) -> Task[Void]\n  Task.spawn do\n"
+                             + "".join(f"    {line}\n" for line in [*lines, "end"]) + "  end\nend\n\n")
 
 
 # (title, program, code, text the range covers): code None means the program checks clean.
@@ -472,17 +485,36 @@ def test_the_help_of_a_block_that_gives_a_value_where_none_is_wanted(agentica_ch
     assert "_ = value" in found["help"]
 
 
-def test_blocks_nested_in_the_branches_of_a_last_case_are_checked_once(agentica_check):
-    def nested(levels):
-        body = ["compute()"]
-        for level in range(levels):
-            body = ["case n", "  0 -> compute()", "  _ ->", f"    t{level} = Task.spawn do",
-                    *("      " + line for line in body), "    end", f"    _ = t{level}", "    puts(1)", "end"]
-        return "def compute() -> Int = 5\n\n" + main_with(
-            "  n = 1\n  t = Task.spawn do\n" + "".join(f"    {line}\n" for line in body) + "  end\n  Task.await(t)\n", "")
+@pytest.mark.parametrize("branches", [
+    [["[1]"], ['["a"].map do |s|', "  s.upcase", "end"], ["puts(1)"]],
+    [["small()"], ["show(300)"], ["puts(1)"]],
+    [["[small()]"], ["[1].map do |_|", "  300", "end"], ["puts(1)"]],
+    [["[some(1)]"], ["[some(with_lock do", '  "a"', "end), none]"], ["puts(1)"]],
+    [["show(5)"], ["with_lock do", '  puts("a")', "end"]],
+], ids=["the block of a method", "a number", "a number in a block", "a none after a value", "a Void block"])
+def test_the_type_of_a_branch_does_not_reach_the_value_of_another(agentica_check, branches):
+    for order in itertools.permutations(branches):
+        assert agentica_check(tail_branches(*order)) is None, order
 
+
+def test_the_problem_of_a_value_is_its_own_and_not_the_one_of_a_type_it_need_not_have(agentica_check):
+    found = agentica_check(tail_branches(["Twin(a: 1, b: 1)"], ['Twin(a: "x", b: missing)'], ["puts(1)"]))
+    assert (found["code"], "missing" in found["message"]) == ("CHECK-UNKNOWN-NAME", True)
+
+
+@pytest.mark.parametrize("nest", [
+    lambda body, level: ["case n", "  0 -> 5", "  _ ->", f"    t{level} = Task.spawn do",
+                         *("      " + line for line in body), "    end", f"    _ = t{level}", "    puts(1)", "end"],
+    lambda body, _level: ["if n == 0", "  [1]", "elsif n == 1", "  [Task.spawn do",
+                          *("    " + line for line in body), "  end]", "else", "  puts(1)", "end"],
+], ids=["before the last expression", "in the last expression"])
+def test_blocks_nested_in_the_branches_of_a_last_if_or_case_are_checked_once(agentica_check, nest):
+    body = ["puts(1)"]
+    for level in range(40):
+        body = nest(body, level)
     # Checked twice at each level, this is 2 ** 40 checks.
-    assert agentica_check(nested(40)) is None
+    assert agentica_check(main_with("  n = 1\n  t = Task.spawn do\n" + "".join(f"    {line}\n" for line in body)
+                                    + "  end\n  Task.await(t)\n", "")) is None
 
 
 @pytest.mark.parametrize(("program", "hint"), [

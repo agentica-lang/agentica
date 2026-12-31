@@ -7,12 +7,12 @@ import Diag from "../diagnostics/diagnostic"
 import Failure from "../diagnostics/problem"
 import Ast from "../syntax/ast"
 import AstCopy from "../syntax/ast_copy"
-import AstWalk from "../syntax/ast_walk"
 import Source from "../syntax/source"
 import T from "../syntax/types"
 import DefaultChecks from "check_defaults"
 import Comptime from "comptime"
 import Flow from "check_flow"
+import Hint from "check_hint"
 import Infer from "check_infer"
 import State from "check_state"
 import Types from "check_types"
@@ -585,46 +585,32 @@ def first[T](a: Optional[T], b: Optional[T]) -> Optional[T]
   b
 end
 
-# `hint` can fail an expression that holds the value (`some("a")` where an Optional[Int] goes), which is then checked
-# for itself. A problem inside a block of the value has nothing to do with the hint, and that block is not checked
-# again.
+# The type of an earlier branch is a hint for a value with no type of its own, such as `none` or `[]`, and a value of
+# another type is no error yet (Slot.Open). So a value with no block that fails with the hint is checked again without
+# it. One with a block is checked once: with the hint only when it takes its type from there (Hint.takes_hint?).
 def open_value(cx: State.Cx, st: State.St, value: Ast.Expr, hint: T.Type) -> Result[Opened]
-  checked = State.expr_hinted(cx, st, value, hint)
-  case checked
-    ok(out) ->
-      agrees = State.ensure(cx, out.st, out.type, hint, Ast.expr_span(value))
-      clash: Optional[String] = none
-      if !agrees.ok? and !T.is?(out.type, "Void")
-        clash = some(agrees.message)
-      end
-
-      ok(Opened(out: out, clash: clash))
-    error(problem) ->
-      found = Failure.unpack(problem.message)
-      return error(problem) if T.unknown?(hint) or found.code != "CHECK-TYPE-MISMATCH" or in_block?(value, found.span)
-
-      alone = State.expr_hinted(cx, st, value, T.Type.Unknown)
-      return error(problem) if !alone.ok?
-
-      ok(Opened(out: alone.unwrap!, clash: some(problem.message)))
-  end
-end
-
-def in_block?(value: Ast.Expr, span: Source.Span) -> Bool
-  work = [AstWalk.Node.Expr(value)]
-  at = 0
-  while at < work.size
-    case work[at]
-      AstWalk.Node.Expr(Ast.Expr.BlockLit(block)) ->
-        inside = block.span.start.offset <= span.start.offset and span.stop.offset <= block.span.stop.offset
-        return true if inside
-      _ -> work = work.concat(AstWalk.children(work[at]))
-    end
-
-    at += 1
+  given = hint
+  once = T.unknown?(hint) or Hint.holds_block?(value)
+  if once and !T.unknown?(hint) and !Hint.takes_hint?(cx, value, hint)
+    given = T.Type.Unknown
   end
 
-  false
+  checked = State.expr_hinted(cx, st, value, given)
+  if !checked.ok?
+    return error(checked.message) if once
+
+    alone = try State.expr_hinted(cx, st, value, T.Type.Unknown)
+    return ok(Opened(out: alone, clash: some(checked.message)))
+  end
+
+  out = checked.unwrap!
+  agrees = State.ensure(cx, out.st, out.type, hint, Ast.expr_span(value))
+  clash: Optional[String] = none
+  if !agrees.ok? and !T.is?(out.type, "Void")
+    clash = some(agrees.message)
+  end
+
+  ok(Opened(out: out, clash: clash))
 end
 
 # A return in a block whose result is not known yet gives it. An implicit one (final_branches) must have a value:
@@ -1823,9 +1809,8 @@ end
 # which is about the lost error.
 def unused_branch(st: State.St, problem: String, statement: Ast.Stmt) -> String
   found = Failure.unpack(problem)
-  return problem if found.code != "CHECK-UNUSED-VALUE" or !Flow.last_values([statement]).include?(found.span)
-
-  return problem if void?(st)
+  return problem if found.code != "CHECK-UNUSED-VALUE" or void?(st)
+  return problem if !Flow.last_values([statement]).any? { |value: Ast.Expr| Ast.expr_span(value) == found.span }
 
   help = "a last if with an else, or a last case, gives the value of the block when every branch ends with a value"
   Failure.pack(found.with(help: Diag.Help.Hint(help)))

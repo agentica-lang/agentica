@@ -235,9 +235,12 @@ section for the area you are changing.
   as the parser does for a def, and records the type by node id, which is how
   lowering knows that the node gives the value. A block that may be `Void` (not
   `value_required?`; a call that refuses a `Void` block passes `required`) is
-  checked once with `Slot.Open`, which collects what the branches give: only the
-  last branch tells whether the block is `Void`. Lowering reaches a value `case`
-  through `Cx.case_value`.
+  checked with `Slot.Open`, which collects what the branches give: only the
+  last branch tells whether the block is `Void`. The type of an earlier branch
+  is a hint there and not a rule (`open_value`): it must not make a value fail,
+  nor reach a block that has a type of its own (`check_hint.agc`). Only a value
+  that holds no block may be checked again, without the hint. Lowering reaches a
+  value `case` through `Cx.case_value`.
 
 ## Enums and pattern matching
 

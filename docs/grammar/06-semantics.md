@@ -1504,8 +1504,9 @@ total = xs.reduce(0) do |sum, x| sum + x end
   call, a `return` with no value, a statement with no value (`_ = value`, a
   loop, an `if` without `else`) or is empty. The values of the other branches
   are then dropped as those of statements are (`CHECK-UNUSED-RESULT`,
-  `CHECK-UNUSED-VALUE`). A `return` with a value makes the result known, so a
-  branch that gives nothing beside it is an error.
+  `CHECK-UNUSED-VALUE`). A branch with no type of its own, such as `[]`, needs
+  one before it that has a type. A `return` with a value makes the result known,
+  so a branch that gives nothing beside it is an error.
 - **`try`** in a block returns the error from the block, so the block's result
   must be a `Result` (`CHECK-TRY-CONTEXT` otherwise). The result type must come
   from the call, so `try` is not available in `map` and `sort_by` blocks. The
