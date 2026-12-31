@@ -146,6 +146,12 @@ def slow_tick(state: Timed) -> Actor.Step[Timed]
   Actor.continue(state.with(ticks: state.ticks + 1, ended: Time.monotonic_ms, min_gap: gap))
 end
 
+# A tick that also says so on `seen`, so a test can wait for ticks without sending the actor a message.
+def told_tick(seen: Channel[Int], state: Timed) -> Actor.Step[Timed]
+  _ = seen.send(state.ticks, 0)
+  tick(state)
+end
+
 # A deadline actor that leaves what its terminate saw in the probe: key 0 how often it ran, 1 the ticks, 5 the messages
 # at the last tick, 6 the messages.
 def stoppable(p: Probe, after: Int) -> Actor.Ref[Timed, Msg]
@@ -690,13 +696,16 @@ end
 
 def test_messages_do_not_move_a_deadline() -> Result[Void]
   actor = deadline_timed(some(100))
-  # Messages every 20 ms: an idle timeout of 100 ms would never run.
-  for _ in 1..15
+  # Messages every 20 ms until the second tick: an idle timeout of 100 ms would never run.
+  state = try ticks(actor.address)
+  for _ in 1..20
+    break if state.ticks >= 2
+
     try Actor.cast(actor.address, Msg.Add(1))
     Task.sleep(20)
+    state = try ticks(actor.address)
   end
 
-  state = try ticks(actor.address)
   try Test.assert(state.ticks >= 2, "moved by messages: #{state.ticks} ticks")
   Test.eq(Actor.stop(actor, 5000), ok())
 end
@@ -762,13 +771,24 @@ def test_a_period_of_the_largest_int_does_not_crash_the_actor() -> Result[Void]
 end
 
 def test_a_quiet_deadline_actor_runs_its_timeout_once_a_period() -> Result[Void]
+  seen: Channel[Int] = Channel.new(100)
+  timeout = Actor.Timeout(
+    after_ms: &period,
+    handle: ->(state) { told_tick(seen, state) },
+    kind: Actor.TimeoutKind.Deadline,
+  )
+
   started = Time.monotonic_ms
-  actor = deadline_timed(some(100))
-  Task.sleep(450)
+  actor = start_kind(timeout, some(100), 0)
+  for _ in 1..4
+    _ = try seen.recv(10_000)
+  end
+
   state = try ticks(actor.address)
   elapsed = Time.monotonic_ms - started
-  try Test.assert(state.ticks >= 2, "#{state.ticks} ticks in #{elapsed} ms")
+  try Test.assert(state.ticks >= 4, "#{state.ticks} ticks in #{elapsed} ms")
   try Test.assert(state.ticks <= elapsed / 100 + 1, "#{state.ticks} ticks in #{elapsed} ms")
+  try Test.assert(elapsed < 3_000, "late: #{state.ticks} ticks in #{elapsed} ms")
   Test.eq(Actor.stop(actor, 5000), ok())
 end
 
@@ -817,7 +837,8 @@ def test_an_await_of_zero_returns_an_answer_that_is_already_there() -> Result[Vo
   actor = counter(probe(), Actor.Options())
   try Actor.cast(actor.address, Msg.Add(3))
   request = try Actor.send(actor.address) do |reply| Msg.Get(reply) end
-  Task.sleep(50)
+  # The actor answers in order, so this answer comes after the one of `request`.
+  try get(actor.address, 5000)
   try Test.eq(Actor.await(request, 0), ok(3))
   Test.eq(Actor.stop(actor, 5000), ok())
 end
@@ -826,7 +847,7 @@ def test_give_up_returns_an_answer_that_is_already_there() -> Result[Void]
   actor = counter(probe(), Actor.Options())
   try Actor.cast(actor.address, Msg.Add(7))
   request = try Actor.send(actor.address) do |reply| Msg.Get(reply) end
-  Task.sleep(50)
+  try get(actor.address, 5000)
   try Test.eq(Actor.give_up(request), ok(7))
   try Test.eq(Actor.give_up(request), error("actor: timeout", kind: "channel.timeout"))
   Test.eq(Actor.stop(actor, 5000), ok())
