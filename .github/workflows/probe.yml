@@ -130,7 +130,9 @@ jobs:
       - if: runner.os == 'macOS'
         env:
           HOMEBREW_NO_INSTALL_UPGRADE: '1'
-        run: brew install make ${{ runner.arch == 'ARM64' && 'ccache' || '' }}
+        run: brew install make openssl@3 ${{ runner.arch == 'ARM64' && 'ccache' || '' }}
+      - if: runner.os == 'macOS'
+        run: echo "AGENTICA_TEST_OPENSSL=$(brew --prefix openssl@3)/bin/openssl" >> "$GITHUB_ENV"
       # The caches of Platforms, restored only (a probe must not save a cache that a Platforms run then restores).
       - run: mkdir -p build && make -s vm-third-party-key > build/native-deps-key
       - if: env.AGENTICA_OPENSSL == 'vendored'
