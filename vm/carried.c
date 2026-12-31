@@ -6,6 +6,7 @@
 #include "carried.h"
 
 #include "core.h"
+#include "services.h"
 #include "zlib_codec.h"
 
 #include <stddef.h>
@@ -41,6 +42,7 @@ const char *agc_carried_check(const agc_carried_slot *slot, uint64_t file_size) 
 const char *agc_carried_split(const agc_carried_slot *slot, const uint8_t *data, const char *name, int argc,
                               char **argv, agc_front_end *fe) {
   static const char bad_options[] = "its options are not valid";
+  static const char bad_image[] = "its image of kernels is not valid";
   static char name_flag[] = "--program-name";
   size_t left = (size_t)slot->length;
   if (agc_zlib_crc32(0, data, left) != slot->crc) return "its checksum is wrong";
@@ -65,9 +67,19 @@ const char *agc_carried_split(const agc_carried_slot *slot, const uint8_t *data,
     data += len;
     left -= len;
   }
+  agc_aot_image_head head;
+  if (left < sizeof head) return bad_image;
+  memcpy(&head, data, sizeof head);
+  if (head.size > left - sizeof head || (!head.size && (head.library || head.fill))) return bad_image;
+  const uint8_t *image = head.size ? data : NULL;
+  size_t image_len = sizeof head + head.size;
+  data += image_len;
+  left -= image_len;
   *fe = (agc_front_end){.handed = true,
                         .program = data,
                         .program_len = left,
+                        .image = image,
+                        .image_len = image ? image_len : 0,
                         .options = options,
                         .option_count = (size_t)count + 2,
                         .arguments = argc > 0 ? argv + 1 : argv,

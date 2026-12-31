@@ -4,19 +4,28 @@ The writer here is an independent peer of the VM's reader: it finds the slot by 
 bytecode at the end of the copy. Only the last copy is kept, since each is as large as the binary.
 """
 import os
+import re
 import struct
 import subprocess
 import sys
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from tests.agentica_test import (ROOT, TARGET_OS, binary, compile_text, host_only, optional_tool, run, run_vm,
-                                 vm_environment)
+from tests.agentica_test import (FIXTURES, ROOT, SKIP_HOST_ONLY, TARGET_OS, binary, compile_agc, compile_text,
+                                 host_only, optional_tool, run, run_vm, skip, tool, vm_environment)
+from tests.aot_support import BARE, VERSION, Library, compile_translator, program
 
 MAGIC = b"AGENTICA-CARRIED"
 SLOT = struct.Struct("<QQII")
+FORMAT = 2
+# The size of an image of kernels, and the offsets in it of agentica_aot and agentica_aot_fill.
+HEAD = struct.Struct("<III")
+NO_IMAGE = bytes(HEAD.size)
 CUT = "its end is missing (the file was cut or stripped)"
+BAD_IMAGE = "its image of kernels is not valid"
+UINT32_MAX = (1 << 32) - 1
 
 ECHO = ('def main() -> Void\n  puts(System.program_name)\n  puts("args #{System.args()}")\n'
         '  puts("line #{IO.gets()}")\n  System.exit(3)\nend\n')
@@ -54,11 +63,12 @@ class Carrier:
             self.head, self.tail, self.end = data[:slot], data[slot + SLOT.size:] + bytes(-len(data) % 16), b""
             self.offset = len(self.head) + SLOT.size + len(self.tail)
 
-    def write(self, bytecode, *options, **changes):
-        """Write the program; `changes` replace a field of the slot (offset, length, crc, format) or the payload."""
+    def write(self, bytecode, *options, image=NO_IMAGE, **changes):
+        """Write the program with `image`, the head and the image of its kernels; `changes` replace a field of the slot
+        (offset, length, crc, format) or the payload."""
         words = b"".join(struct.pack("<I", len(word)) + word for word in (option.encode() for option in options))
-        payload = changes.get("payload", struct.pack("<I", len(options)) + words + bytecode.read_bytes())
-        slot = {"offset": self.offset, "length": len(payload), "crc": zlib.crc32(payload), "format": 1, **changes}
+        payload = changes.get("payload", struct.pack("<I", len(options)) + words + image + bytecode.read_bytes())
+        slot = {"offset": self.offset, "length": len(payload), "crc": zlib.crc32(payload), "format": FORMAT, **changes}
         self.clear()
         self.count += 1
         self.path = self.folder / ("app%d%s" % (self.count, ".exe" if TARGET_OS == "windows" else ""))
@@ -161,7 +171,8 @@ def test_an_option_that_a_file_may_not_fix_is_refused(carrier, compiled, options
 
 
 @pytest.mark.parametrize("changes, reason", [
-    ({"format": 2}, "its format is unknown"),
+    ({"format": 1}, "its format is unknown"),
+    ({"format": 3}, "its format is unknown"),
     ({"offset": 0, "length": 0, "crc": 1, "format": 0}, "its format is unknown"),
     ({"length": 1 << 40}, "it is larger than 256 MiB"),
     ({"offset": (1 << 64) - 8}, CUT),
@@ -169,6 +180,11 @@ def test_an_option_that_a_file_may_not_fix_is_refused(carrier, compiled, options
     ({"payload": b""}, "its options are not valid"),
     ({"payload": struct.pack("<I", 65) + bytes(400)}, "its options are not valid"),
     ({"payload": struct.pack("<II", 1, 1 << 31)}, "its options are not valid"),
+    ({"payload": bytes(4)}, BAD_IMAGE),
+    ({"payload": bytes(4 + HEAD.size - 1)}, BAD_IMAGE),
+    ({"image": HEAD.pack(0, 0, 1)}, BAD_IMAGE),
+    ({"image": HEAD.pack(1 << 20, 0, 0)}, BAD_IMAGE),
+    ({"image": HEAD.pack(UINT32_MAX, 0, 0)}, BAD_IMAGE),
 ])
 def test_a_damaged_slot_or_program_is_one_clear_line(carrier, compiled, changes, reason):
     carrier.write(compiled(ECHO), **changes)
@@ -177,8 +193,8 @@ def test_a_damaged_slot_or_program_is_one_clear_line(carrier, compiled, changes,
 
 def test_a_changed_program_is_one_clear_line(carrier, compiled):
     bytecode = compiled(ECHO)
-    program = struct.pack("<I", 0) + bytecode.read_bytes()
-    carrier.write(bytecode, payload=program[:-1] + bytes([program[-1] ^ 1]), crc=zlib.crc32(program))
+    payload = struct.pack("<I", 0) + NO_IMAGE + bytecode.read_bytes()
+    carrier.write(bytecode, payload=payload[:-1] + bytes([payload[-1] ^ 1]), crc=zlib.crc32(payload))
     carrier.refused("damaged program: its checksum is wrong")
 
 
@@ -210,3 +226,132 @@ def test_bytecode_of_another_version_is_refused(carrier, tmp_path):
     got = run([carrier.write(source)], env=vm_environment())
     assert (got.code, got.stdout) == (2, "")
     assert got.stderr.startswith("%s: invalid bytecode: " % carrier.path) and got.stderr.count("\n") == 1
+
+
+# Loops, a jump table, Float constants, a search and large frames, then turns of other tasks and, with a word, an error.
+KERNELS = BARE.replace("  puts(locals(3, 500))\n", """\
+  puts(locals(3, 500))
+  puts(Task.map([20, 30], 2, 60000) do |n| ok(passes(n, 100)) end)
+  puts(callee(9, 100 - 95 * System.args().size))
+""")
+BUSY = """\
+def busy(n: Int) -> Int
+  total = 0
+  for i in 0...n
+    total = (total + i) % 1000
+  end
+
+  total
+end
+"""
+SMALL = program(BUSY, main="  puts(busy(5000))\n")
+# Starts its words where the system refuses memory that becomes executable (prctl(2), PR_SET_MDWE of Linux 6.3).
+NO_NEW_CODE = """\
+import ctypes, os, sys
+if ctypes.CDLL(None).prctl(65, 1, 0, 0, 0) != 0:
+    sys.exit(99)
+os.execv(sys.argv[1], sys.argv[1:])
+"""
+
+
+@pytest.fixture(scope="module")
+def kernels(tmp_path_factory):
+    """Gives the bytecode of a program and its kernels as `FrontEnd.kernel_image` gives them."""
+    folder = tmp_path_factory.mktemp("front")
+    translator = compile_translator(folder)
+    front = compile_agc(FIXTURES / "single-binary" / "front.agc", folder / "front.agcb")
+    made = {}
+
+    def built(source, version=VERSION):
+        if (source, version) not in made:
+            library = Library(translator, tmp_path_factory.mktemp("kernels"), source, tool("cc"), ["-O2"], ("", ""),
+                              version)
+            got = run([binary(), "--front-end", front, "image", library.library], env=vm_environment())
+            assert got.code == 0 and not got.stdout.startswith("error"), got
+            made[source, version] = library.bytecode, bytes.fromhex(got.stdout)
+        return made[source, version]
+
+    return built
+
+
+def traced(app, tmp_path, *words, wrapper=(), env=None):
+    """A run of `app` where no program is found by its name, and its aot trace."""
+    log = tmp_path / "trace"
+    log.unlink(missing_ok=True)
+    got = run([*wrapper, app, *words], env=vm_environment({"PATH": "", "AGENTICA_VM_TRACE": "aot",
+                                                           "AGENTICA_VM_TRACE_FILE": log, **(env or {})}))
+    return got, log.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("schedulers", ["1", "4"])
+@pytest.mark.parametrize("jit", ["on", "off"])
+def test_a_program_with_its_kernels_does_what_its_bytecode_does(carrier, kernels, tmp_path, jit, schedulers):
+    bytecode, image = kernels(KERNELS)
+    options = ("--jit", jit, "--schedulers", schedulers)
+    app = carrier.write(bytecode, *options, image=image)
+    app.chmod(0o555)
+    for words, code in ([], 0), (["x"], 1):
+        want = run_vm(bytecode, "--aot=off", *options, args=words, env=vm_environment())
+        got, trace = traced(app, tmp_path, *words)
+        assert got == want and got.code == code
+        assert "aot image taken" in trace and re.search(r"aot run entries=[1-9]", trace), trace
+
+
+def test_two_runs_of_one_file_take_the_kernels(carrier, kernels, tmp_path):
+    bytecode, image = kernels(KERNELS)
+    app = carrier.write(bytecode, image=image)
+    folders = [tmp_path / name for name in ("one", "two")]
+    for folder in folders:
+        folder.mkdir()
+    with ThreadPoolExecutor(2) as pool:
+        (first, trace), (second, other) = pool.map(lambda folder: traced(app, folder), folders)
+    assert first == second and first.code == 0
+    assert "image taken" in trace and "image taken" in other
+
+
+def test_an_image_that_is_not_of_the_program_leaves_the_bytecode(carrier, kernels, tmp_path):
+    bytecode, image = kernels(SMALL)
+    size, library, fill = HEAD.unpack_from(image)
+    block = image[HEAD.size:]
+
+    def head(**changes):
+        return HEAD.pack(*{"size": size, "library": library, "fill": fill, **changes}.values()) + block
+
+    def field(index, value):
+        at = HEAD.size + library + 4 * index
+        return image[:at] + struct.pack("<I", value) + image[at + 4:]
+
+    outside = "outside"
+    refused = [(head(library=at), outside) for at in (size - 4, size, UINT32_MAX)]
+    refused += [(head(fill=at), outside) for at in (size, UINT32_MAX)]
+    refused += [(HEAD.pack(1, 0, 0) + block[:1], outside), (head(library=library + 1), "of contract"),
+                (field(0, 3), "of contract 3 "), (field(1, 8), "values of 8 bytes"),
+                (field(2, UINT32_MAX), "4294967295 kernels"), (kernels(KERNELS)[1], "another program"),
+                (kernels(SMALL, version="0.0.1")[1], "another program")]
+    for wrong, why in refused:
+        got, trace = traced(carrier.write(bytecode, image=wrong), tmp_path)
+        assert got == (0, "500\n", ""), (why, got)
+        assert re.search("aot image refused why=.*" + why, trace), (why, trace)
+
+    got, trace = traced(carrier.write(bytecode, image=field(2, 0)), tmp_path)
+    assert (got, "image taken" in trace, "run entries" in trace) == ((0, "500\n", ""), True, False), trace
+
+
+@pytest.mark.parametrize("option, denied", [("--aot=off", False), ("--sandbox", True), ("--deny-native", True),
+                                            ("--deny-env", True)])
+def test_a_program_that_may_run_no_native_code_leaves_its_kernels(carrier, kernels, tmp_path, option, denied):
+    bytecode, image = kernels(SMALL)
+    got, trace = traced(carrier.write(bytecode, option, image=image), tmp_path)
+    assert got == (0, "500\n", "")
+    assert ("native code is denied" in trace) == denied and "taken" not in trace, trace
+
+
+@host_only(TARGET_OS != "linux", "PR_SET_MDWE is a call of Linux")
+def test_a_system_that_refuses_executable_memory_runs_the_bytecode(carrier, kernels, tmp_path):
+    bytecode, image = kernels(KERNELS)
+    app = carrier.write(bytecode, image=image)
+    got, trace = traced(app, tmp_path, wrapper=[sys.executable, "-c", NO_NEW_CODE])
+    if got.code == 99:
+        skip(SKIP_HOST_ONLY, "this kernel has no PR_SET_MDWE")
+    assert got == run_vm(bytecode, "--aot=off", env=vm_environment()) and got.code == 0
+    assert re.search("aot image refused why=.*executable memory", trace), trace

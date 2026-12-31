@@ -1144,8 +1144,9 @@ bool agc_launch_native(const agc_program *program, const agc_launch_options *opt
 /* What a kernel may use of the C stack, and as much as the VM has below it in a turn. */
 #define AOT_STACK_NEEDED (AGC_AOT_STACK + (AGC_AOT_STACK >> 3))
 
-/* The library of kernels at PATH for the run of PROGRAM, NULL with the reason in WHY: without one the program runs as
-   bytecode. Native code is what --deny-native turns off, also when the C is the compiler's own. */
+/* The kernels in the library at PATH, or without a path in the image that the program carries, for the run of PROGRAM.
+   NULL with the reason in WHY: without them the program runs as bytecode. Native code is what --deny-native turns off,
+   also when the C is the compiler's own. */
 static agc_aot *open_kernels(const agc_program *program, const agc_launch_options *options, const agc_trace *trace,
                              const char *path, char *why) {
   if (options->deny_native) {
@@ -1156,6 +1157,9 @@ static agc_aot *open_kernels(const agc_program *program, const agc_launch_option
     snprintf(why, AGC_AOT_WHY, "the stack of the main thread is too small (ulimit -s)");
     return NULL;
   }
+  if (!path)
+    return agc_aot_open_image(program, options->bytecode, options->bytecode_bytes, options->image,
+                              options->image_bytes, trace, why);
   return agc_aot_open(program, options->bytecode, options->bytecode_bytes, path, trace, why);
 }
 
@@ -1191,9 +1195,10 @@ static char *kernels_beside(const char *file, const char **refused) {
   return NULL;
 }
 
-/* The library of kernels of the run, which the front end names or `agentica run` finds beside its .agcb. A process
-   with more rights than its user takes none. Test-only: AGENTICA_VM_TEST_AOT_STOPS=N makes each kernel ask for steps
-   at every loop head and give up at question 0 to N - 1 in turn (0: at none). */
+/* The kernels of the run: the library that the front end names or `agentica run` finds beside its .agcb, or the image
+   that a carried program has. A process with more rights than its user takes none. Test-only:
+   AGENTICA_VM_TEST_AOT_STOPS=N makes each kernel ask for steps at every loop head and give up at question 0 to N - 1 in
+   turn (0: at none). */
 static void take_kernels(agc_runtime *rt, const agc_launch_options *options) {
   if (!options->bytecode || agc_sys_privileged()) return;
   char *beside = NULL;
@@ -1201,16 +1206,18 @@ static void take_kernels(agc_runtime *rt, const agc_launch_options *options) {
   if (!options->aot_library && !options->no_aot && options->bytecode_file)
     beside = kernels_beside(options->bytecode_file, &refused);
   const char *path = beside ? beside : options->aot_library;
-  if (!path) return;
+  bool image = !path && options->image && !options->no_aot;
+  if (!path && !image) return;
+  const char *kind = image ? "image" : "library";
   char why[AGC_AOT_WHY];
   if (refused) snprintf(why, sizeof why, "%s", refused);
   agc_aot *aot = refused ? NULL : open_kernels(rt->program, options, &rt->trace, path, why);
   free(beside);
   if (!aot) {
-    AGC_TRACE(&rt->trace, AGC_TRACE_AOT, "library refused why=%s", why);
+    AGC_TRACE(&rt->trace, AGC_TRACE_AOT, "%s refused why=%s", kind, why);
     return;
   }
-  AGC_TRACE(&rt->trace, AGC_TRACE_AOT, "library taken");
+  AGC_TRACE(&rt->trace, AGC_TRACE_AOT, "%s taken", kind);
   const char *stops = getenv("AGENTICA_VM_TEST_AOT_STOPS");
   aot->testing = stops && parse_count(stops, &aot->stops);
   agc_aot_use(rt, aot);

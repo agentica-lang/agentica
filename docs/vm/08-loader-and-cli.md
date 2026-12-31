@@ -377,11 +377,15 @@ stages.
 
   - The slot, 40 bytes: the magic `AGENTICA-CARRIED`, `u64` offset from the
     start of the file, `u64` length, `u32` CRC-32 of the program's bytes, `u32`
-    format (1). The magic is in the file exactly once, so a source that the
+    format (2). The magic is in the file exactly once, so a source that the
     binary embeds must not spell it whole.
   - The program, 16-byte aligned by the writer: a `u32` count of options, each
-    option as a `u32` length and its bytes, then the `.agcb`. At most 256 MiB in
-    all. Bytes after it (a signature) are ignored.
+    option as a `u32` length and its bytes, then the image of its kernels, then
+    the `.agcb`. The image is what `FrontEnd.kernel_image` gives (§6.5): three
+    `u32` (its size, and the offsets in it of its table and of the function that
+    fills the table) and its bytes. A program without kernels has three zeros;
+    `build --exe` writes only these so far. At most 256 MiB in all.
+    Bytes after it (a signature) are ignored.
   - On macOS the program goes inside `__LINKEDIT` and an ad-hoc signature after
     it covers it (`compiler/bytecode/exe_macho.agc`). The builder always writes
     a new file and renames it, since macOS keeps the signature of a file that
@@ -396,7 +400,9 @@ stages.
   when there is none). A fixed option wins over its variable; a bad variable is
   still an error. Damage is one line, `NAME: damaged program: REASON`, and exit
   2: `strip` drops the program but not the slot, so a stripped file never turns
-  into the `agentica` command line. The CRC finds damage, not an attack.
+  into the `agentica` command line. The CRC finds damage, not an attack. An
+  image that does not end inside the program is damage too; one that is whole
+  but not of this program is left out, and the program runs as bytecode.
 - **Shared by the two runs.** `vm/launch.c` holds the option parser, seeds, the
   trace file, the creation of a runtime, the `SIGPIPE` setting and the one exit
   path (`agc_launch_settle`, `agc_launch_exit`). `agc_io_init` runs once per

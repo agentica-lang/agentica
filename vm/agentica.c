@@ -272,6 +272,8 @@ static int run_program(agc_launch *launch, const agc_front_end *fe, const char *
   if (!agc_launch_native(program, &options)) return 2;
   options.bytecode = fe->program;
   options.bytecode_bytes = fe->program_len;
+  options.image = fe->image;
+  options.image_bytes = fe->image_len;
   agc_gc_collect();
   agc_value args = agc_launch_args((int)fe->argument_count, fe->arguments, 0);
   agc_vm *vm = agc_launch_vm(launch, program, &options, args, NULL);

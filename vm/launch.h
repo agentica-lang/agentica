@@ -45,6 +45,9 @@ typedef struct {
      Without it, `agentica run` looks beside its .agcb file, unless --aot=off. */
   const char *aot_library;
   bool seen_aot, no_aot;
+  /* The kernels that a carried program has in place of a library (agc_aot_open_image); NULL without them. */
+  const uint8_t *image;
+  size_t image_bytes;
   /* The file of --coverage, where the run writes the LCOV of its lines at the end (vm/cover.c); NULL without it. */
   const char *coverage;
   size_t source_root_chars;

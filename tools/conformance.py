@@ -120,7 +120,7 @@ _NEEDS_POSIX = frozenset({
     "tests/test_vm_list_float32.py", "tests/test_vm_udp.py", "tests/test_unit_test.py", "tests/test_unit_test_groups.py",
     "tests/test_check_groups.py", "tests/test_std_code.py", "tests/test_vm_main_thread.py", "tests/test_cli_aot.py",
     "tests/test_vm_aot.py",
-    "tests/test_cli_build.py", "tests/test_kept_on_disk.py",
+    "tests/test_cli_build.py", "tests/test_kept_on_disk.py", "tests/test_vm_carried.py",
 })
 _NEEDS_LINUX = frozenset({
     "tests/test_vm_diff_8.py", "tests/test_single_binary.py", "tests/test_vm_file_open_block.py", "tests/test_vm_native.py",

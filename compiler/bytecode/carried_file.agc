@@ -1,5 +1,6 @@
 ## The bytes that make a copy of the `agentica` binary carry a program (`agentica build --exe`), as vm/carried.h reads
-## them: the slot of the binary, found by its magic, and the program with its options. io/carried_write.agc writes it.
+## them: the slot of the binary, found by its magic, and the program with its options and the image of its kernels
+## (none yet). io/carried_write.agc writes it.
 
 import Wire from "bytecode_bytes"
 
@@ -7,7 +8,7 @@ import Wire from "bytecode_bytes"
 SLOT_SIZE = 40
 MAGIC_SIZE = 16
 
-## The options and the bytecode in the order of the file, and what the slot says of them.
+## The options, the image and the bytecode in the order of the file, and what the slot says of them.
 struct Payload
   pieces: List[Bytes]
   length: Int
@@ -47,7 +48,7 @@ def payload(options: List[String], program: Bytes) -> Result[Payload]
     head = Wire.add_text(head, option)
   end
 
-  words = try Wire.join(head)
+  words = try Wire.join(Wire.add(head, NO_IMAGE))
   length = words.size + program.size
   return error("it is larger than 256 MiB") if length > MAX_BYTES
 
@@ -76,7 +77,9 @@ def padding(size: Int) -> Bytes = (String.from_code(0) * ((ALIGNMENT - size % AL
 private
 
 # AGC_CARRIED_FORMAT, AGC_FRONT_END_MAX_OPTIONS and AGC_MAX_FILE_BYTES of vm/.
-FORMAT = 1
+FORMAT = 2
+# The size of an image of kernels, and the places in it of its table and its first code: a program without one.
+NO_IMAGE = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 MAX_OPTIONS = 64
 MAX_BYTES = 268_435_456
 ALIGNMENT = 16
