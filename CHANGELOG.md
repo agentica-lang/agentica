@@ -8,6 +8,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `agentica build --exe` puts the machine code of the `@Native(pure)` functions in the file, which runs it with no C compiler on any 64-bit processor of the same kind; `BUILD-AOT` now says why a file has only bytecode (#2482).
+
 ### Changed
 
 - With a `CC` whose options need a library of the compiler (`--coverage`, `-fsanitize=...`, `-pg`), the `@Native(pure)` functions get no machine code: they run as bytecode, with the notice `AOT-UNBUILT`.

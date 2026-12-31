@@ -989,10 +989,10 @@ end
 
 `@Native(pure)` above a `def` marks the function as code to compile ahead of
 time, and `@Native(pure, file)`, the mark of a file, marks every function of
-the file and of its module blocks that can take a mark. A run, `test` and
-`compile` build the marked functions as C with the system C compiler (the CLI
-page has the rules); `check` does not. A mark changes no result, error or step
-count, only the time.
+the file and of its module blocks that can take a mark. A run, `test`,
+`compile` and `build --exe` build the marked functions as C with the system C
+compiler (the CLI page has the rules); `check` does not. A mark changes no
+result, error or step count, only the time.
 
 A function is compiled when its parameters are `Int`, `Float`, `Bool`,
 `List[Int]`, `List[Float]` or `Bytes`, and it and the functions that it calls

@@ -1,7 +1,7 @@
 /*
  * The program that a copy of the binary carries at its end (`agentica build --exe`): the slot that says where it is,
- * the check of the slot, and the split of the program's bytes into options and bytecode. agentica.c reads the file
- * and runs the program. Driver header.
+ * the check of the slot, and the split of the program's bytes into options, image of kernels and bytecode. agentica.c
+ * reads the file and runs the program. Driver header.
  * Design: docs/vm/08-loader-and-cli.md ("The carried program").
  */
 #ifndef AGC_CARRIED_H

@@ -1,6 +1,6 @@
 ## The bytes that make a copy of the `agentica` binary carry a program (`agentica build --exe`), as vm/carried.h reads
-## them: the slot of the binary, found by its magic, and the program with its options and the image of its kernels
-## (none yet). io/carried_write.agc writes it.
+## them: the slot of the binary, found by its magic, and the program with its options and the image of its kernels.
+## io/carried_write.agc writes it.
 
 import Wire from "bytecode_bytes"
 
@@ -39,8 +39,9 @@ def places(bytes: Bytes, magic: Bytes) -> List[Int]
   found
 end
 
-## The program with its options, or an error when it is more than the VM reads.
-def payload(options: List[String], program: Bytes) -> Result[Payload]
+## The program with its options and the `image` of its kernels (FrontEnd.kernel_image, or empty), or an error when it
+## is more than the VM reads.
+def payload(options: List[String], image: Bytes, program: Bytes) -> Result[Payload]
   return error("it has more than #{MAX_OPTIONS} option words") if options.size > MAX_OPTIONS
 
   head = Wire.add(Wire.start(), Wire.u32(options.size))
@@ -48,12 +49,17 @@ def payload(options: List[String], program: Bytes) -> Result[Payload]
     head = Wire.add_text(head, option)
   end
 
-  words = try Wire.join(Wire.add(head, NO_IMAGE))
-  length = words.size + program.size
+  if image.size == 0
+    head = Wire.add(head, NO_IMAGE)
+  end
+
+  words = try Wire.join(head)
+  length = words.size + image.size + program.size
   return error("it is larger than 256 MiB") if length > MAX_BYTES
 
   crc = 0
-  for part in [words, program]
+  pieces = [words, image, program]
+  for part in pieces
     at = 0
     while at < part.size
       piece = part.drop(at).take(CRC_PIECE)
@@ -62,7 +68,7 @@ def payload(options: List[String], program: Bytes) -> Result[Payload]
     end
   end
 
-  ok(Payload(pieces: [words, program], length: length, crc: crc))
+  ok(Payload(pieces: pieces, length: length, crc: crc))
 end
 
 ## The numbers of the slot, for a payload at `offset`.

@@ -6,7 +6,7 @@ import SaveFile from "../../../compiler/io/save_file"
 # arguments give; one line each says what it did (tests/test_exe_macho.py).
 def main() -> Void
   program = read("program")
-  payload = CarriedFile.payload(["--max-depth", "9"], program).unwrap!
+  payload = CarriedFile.payload(["--max-depth", "9"], "".bytes, program).unwrap!
   name = String.from_bytes(read("name")).unwrap!
   for base in System.args()
     case ExeMacho.carry(read(base), payload, name)

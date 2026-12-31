@@ -525,18 +525,6 @@ def test_two_builds_at_once_build_once(tmp_path):
     assert all(ran_kernels(trace) for _, trace in both), both
 
 
-@host_only(TARGET_OS == "darwin", "build --exe does not work on macOS")
-def test_a_built_file_says_that_it_carries_bytecode(tmp_path):
-    project = Project(tmp_path)
-    result, _ = project.run("--json", "build", "--exe", "main.agc", "-o", "built")
-    assert result.code == 0, result.stderr
-    assert [(found["code"], found["range"]["start"]["line"]) for found in notices(result)] == [("BUILD-AOT", 2)]
-    assert project.builds() == 0
-    project.write(NATIVE.sub("", HEAD) + MAIN)
-    result, _ = project.run("--json", "build", "--exe", "main.agc", "-o", "built")
-    assert (result.code, result.stderr) == (0, "")
-
-
 def test_compile_of_several_files_names_each_in_a_notice_of_the_program(tmp_path):
     project = Project(tmp_path)
     project.write(HEAD + MAIN, "other.agc")
