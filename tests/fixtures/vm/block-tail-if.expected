@@ -1,7 +1,7 @@
 {
   "exit": 0,
   "code": null,
-  "steps": 506,
+  "steps": 746,
   "stdout": [
     "[\"A\", \"b\"]",
     "[3, 1, 2]",
@@ -14,6 +14,12 @@
     "[1, 200]",
     "0",
     "noisy 4",
+    "[\"small\", \"nine\", \"even\", \"odd\", \"big odd\"]",
+    "[\"one\", \"2\", \"3\"]",
+    "some(2)",
+    "minus",
+    "[[1], []]",
+    "noisy 2",
     "noisy 1",
     "each 2",
     ""

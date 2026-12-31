@@ -54,7 +54,7 @@ def check_expression(
   end
 
   actual = checked.type
-  if !T.unknown?(expected) and !matches_expected?(node, expected)
+  if !T.unknown?(expected) and !matches_expected?(node, expected) and st.hinted != Ast.expr_id(node)
     actual = try State.ensure(cx, checked.st, checked.type, expected, span)
   end
 

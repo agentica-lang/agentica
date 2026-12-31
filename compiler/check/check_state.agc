@@ -49,11 +49,30 @@ end
 ## The result type of the function or block being checked. Infer is a block whose result is not known yet: the first
 ## return or the last expression gives it. InferResult is a block that must give a Result of a type not known yet (the
 ## block of Task.map): the first return or the last expression gives the whole type, which must be a Result, and
-## `try` works in it, since the outer type is a Result whatever the inner one is.
+## `try` works in it, since the outer type is a Result whatever the inner one is. Open is an Infer block that may be
+## Void, while the `if` or `case` that ends it is checked: only its last branch tells whether the block gives a value.
 enum Slot
   Infer
   InferResult
+  Open(Branches)
   Known(Types.Type)
+end
+
+## What the branches of a last `if` or `case` gave so far (Slot.Open): the type of the first one with a value (Unknown
+## before it), each last expression with its own type, the span of the first one that is Void, and the problem of the
+## first one of another type. A Void branch makes the block Void: then the last expressions are dropped values, and the
+## problem does not count.
+struct Branches
+  type: Types.Type = Types.Type.Unknown
+  values: List[Given] = []
+  void_at: Optional[Source.Span] = none
+  clash: Optional[String] = none
+end
+
+## The last expression of a branch and its type.
+struct Given
+  value: Ast.Expr
+  type: Types.Type
 end
 
 ## The block being checked and the scope depth at its start, for CHECK-CAPTURED-ASSIGNMENT. each_receiver is the list
@@ -301,7 +320,9 @@ end
 ## instance_at holds the name of the instance each call of a template calls, by the id of the call, and instances the
 ## instances asked for, in the order of the first call (comptime_templates.agc). known holds, by the prefix of a module
 ## or the name of an instance, the sorted names of the structs that a use of an untyped block parameter may mean
-## (check_infer.agc, with_known).
+## (check_infer.agc, with_known). hinted is the id of the expression whose expected type is only a hint (expr_hinted),
+## -1 for none. retried is true while a value is checked with such a hint and is checked again without it when it fails
+## (Stmt.open_value): a value inside it is then not checked again, so nested blocks do not double the checks.
 struct St
   types: List[Types.Type]
   resolved: Map[Int, Resolved]
@@ -338,6 +359,8 @@ struct St
   instance_at: Map[Int, String] = {}
   instances: List[Instance] = []
   known: Map[String, List[String]] = {}
+  hinted: Int = -1
+  retried: Bool = false
 end
 
 ## A call of a builtin that has its own rule: the call, its arguments, the form of the builtin that takes that many
@@ -507,6 +530,13 @@ def expr_completion_if(cx: Cx, st: St, node: Ast.Expr, expected: Types.Type, com
   cx.expression.call(cx, st, node, expected, completion)
 end
 
+## Checks an expression whose expected type is a hint, for a `none` or an empty list: the type in the result is its
+## own, also when it is another one or Void.
+def expr_hinted(cx: Cx, st: St, node: Ast.Expr, hint: Types.Type) -> Result[Out]
+  out = try cx.expression.call(cx, st.with(hinted: Ast.expr_id(node)), node, hint, true)
+  ok(out.with(st: out.st.with(hinted: -1)))
+end
+
 ## The state with the type of a node recorded.
 def record_type(st: St, id: Int, type: Types.Type) -> St = st.with(types: st.types.set(id, type))
 
@@ -558,6 +588,7 @@ def try_allowed?(st: St) -> Bool
     Slot.Known(type) -> Types.is?(type, "Result")
     Slot.InferResult -> true
     Slot.Infer -> false
+    Slot.Open(_) -> false
   end
 end
 

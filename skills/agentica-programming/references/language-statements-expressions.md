@@ -39,12 +39,9 @@ Builtin methods and `to_s`: `builtins.md`.
   the first arm's, so write `x: Result[Int] = case ...` when the first arm is
   `error(...)`, `[]` or `none`. The case is exhaustive. An arm that ends with
   another statement (`return`, `next`, `break`, a nested `case`) is
-  `CHECK-CASE-ARM-VALUE`, except on the last line of a block that must give a
-  value, where a `return`, a nested `case` or an `if` with `else` is valid. In a
-  block whose result is not known (`Task.spawn`) a last-line case whose arms are
-  `Void` or of one other type, with at least one `Void`, is a statement and the block gives no value; arms of two
-  different non-`Void` types are `CHECK-TYPE-MISMATCH`, even beside a `Void`
-  arm.
+  `CHECK-CASE-ARM-VALUE`, except on the last line of a block, where a `return`,
+  a nested `case` or an `if` with `else` is valid. In a block that may be `Void`
+  (`Task.spawn`) an arm that gives nothing makes the block `Void`.
   Elsewhere (`puts(case ...)`, `1 + case ...`) it is `PARSE-UNEXPECTED-TOKEN`.
 - Patterns are primitive literals, `_`, `ok(...)`, `error(...)`, or qualified
   enum variants with one slot per payload. A slot is a name, `_`, a literal

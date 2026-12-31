@@ -139,6 +139,7 @@ def answers(driver, entries, tmp_path, cases):
 def test_the_entries_of_a_program_give_it_again_and_the_same_entries(driver, entries):
     roots = [entries[0]] + [path for name, path in fixture_roots(FIXTURES / "frontend" / "lower").items()
                             if name in ("default-params-modules", "constants-imported", "json", "closures", "case")]
+    roots.append(FIXTURES / "vm" / "block-tail-if.agc")
     lines = run_driver(driver, "round", "stdlib", *roots)
     assert [line.rsplit(" ", 1)[1] for line in lines] == ["same"] * len(roots), lines
 
