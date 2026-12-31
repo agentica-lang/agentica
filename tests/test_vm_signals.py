@@ -123,24 +123,22 @@ def main() -> Void
 end
 """
 
-# A burst: the program reads nothing while the test sends 1,000 Term and one Usr1, then counts what is queued.
+# Rounds of a burst that ends in one Usr1. The program reads nothing of `ch` until `last` says that the Usr1 is queued,
+# so the first two values of `ch` are one Term and the Usr1, in any order. A Term that is handled later comes behind.
 BURST = """\
 def main() -> Void
   ch = System.subscribe([System.Signal.Term, System.Signal.Usr1]).unwrap!
+  last = System.subscribe([System.Signal.Usr1]).unwrap!
   puts("ready")
   IO.flush()
-  _ = IO.gets()
-  Task.sleep(200)
-  got: List[String] = []
-  while true
-    case ch.recv(0)
-      ok(s) -> got = got.append(s.to_s)
-      error(_) -> break
-    end
-
+  System.args()[0].to_i!.times do |_n|
+    last.recv(60000).unwrap!
+    got = [ch.recv(60000).unwrap!.to_s, ch.recv(60000).unwrap!.to_s]
+    puts(got.sort.join(" "))
+    IO.flush()
   end
 
-  puts(got.sort.join(" "))
+  gets().unwrap!
 end
 """
 
@@ -271,17 +269,16 @@ def test_a_signal_can_be_subscribed_to_again_after_its_subscription_ended(tmp_pa
 
 @host_only(WINDOWS, POSIX)
 @SCHEDULERS
-def test_a_burst_queues_one_value_per_signal(tmp_path, adopt, schedulers):
-    vm = start(adopt, tmp_path, BURST, schedulers=schedulers, stdin=True)
+# Many short bursts: in each one the Usr1 may come while a Term is handled, and nothing after it makes up for a lost one.
+@pytest.mark.parametrize("terms, rounds", [(1000, 1), (3, 500)])
+def test_a_burst_queues_one_value_per_signal(tmp_path, adopt, schedulers, terms, rounds):
+    vm = start(adopt, tmp_path, BURST, str(rounds), schedulers=schedulers, stdin=True)
     assert vm.next_line(WAIT_SECONDS) == "ready"
-    for _ in range(1000):
-        os.kill(vm.process.pid, signal.SIGTERM)
-    os.kill(vm.process.pid, signal.SIGUSR1)
-    time.sleep(0.2)
-    vm.process.stdin.write(b"go\n")
-    vm.process.stdin.flush()
-    assert vm.next_line(WAIT_SECONDS) == "System.Signal.Term System.Signal.Usr1"
-    assert vm.wait(WAIT_SECONDS) == 0
+    for round_number in range(rounds):
+        for _ in range(terms):
+            os.kill(vm.process.pid, signal.SIGTERM)
+        os.kill(vm.process.pid, signal.SIGUSR1)
+        assert vm.next_line(WAIT_SECONDS) == "System.Signal.Term System.Signal.Usr1", round_number
 
 
 @host_only(WINDOWS, POSIX)
