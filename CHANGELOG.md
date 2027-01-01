@@ -22,7 +22,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- Windows: `agentica.exe` and the programs of `build --exe` declare per-monitor DPI awareness, so Windows no longer stretches their windows and dialogs on a scaled screen; a program that draws its own windows now gets real pixels and has to scale what it draws (#2496).
+- Windows: `agentica.exe` and the programs of `build --exe` declare per-monitor DPI awareness, so Windows no longer stretches their windows and dialogs on a scaled screen; a program that draws its own windows and does not handle DPI now shows them small instead of blurry (#2496).
 
 ## [0.52.0] - 2026-12-31
 
