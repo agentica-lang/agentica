@@ -324,7 +324,7 @@ typedef struct {
 /* A TLS.Context (vm/tls_context.c): an atomic GC block (no GC pointer in it) with one count on the native TLS config
    of its role, which `release` gives back. It has no close: a Boehm finalizer gives the count back once no value
    reaches the block, run between turns (agc_gc_finalize_pending), never inside a collection; the sockets and
-   listeners made from it hold counts of their own. The one GC finalizer of the VM
+   listeners made from it hold counts of their own
    (docs/vm/05-values-execution-builtins.md §5.3). */
 typedef struct {
   void *config;

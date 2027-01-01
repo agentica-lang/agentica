@@ -550,7 +550,7 @@ void agc_init(void) {
   size_t heap = reserved_heap();
   if (!(initial && *initial) && heap_floor > heap) (void)GC_expand_hp(heap_floor - heap);
   live_last.off = heap_floor == 0;
-  /* Finalizers (only the TLS.Context's) run when agc_gc_finalize_pending calls them, between turns, so OpenSSL is
+  /* Finalizers run when agc_gc_finalize_pending calls them, between turns, so OpenSSL is
      never entered from inside a collection or in the middle of a builtin. */
   GC_set_finalize_on_demand(1);
   GC_set_on_collection_event(on_gc_event);

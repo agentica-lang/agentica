@@ -289,7 +289,8 @@ Core layer; the design (modes, native calls, exits, helper contract) is
   end; the embedded data comes from `vm/tools/gen-embedded.sh`.
 - `front_end.c`: `FrontEnd.hand_off`, `FrontEnd.std_source`,
   `FrontEnd.stdin_bytes` and `FrontEnd.kernel_image` fail with
-  `RUNTIME-FRONT-END-ONLY` unless `rt->front_end` is set. `Std.source` is not guarded.
+  `RUNTIME-FRONT-END-ONLY` unless `rt->front_end` is set. `Std.source` is not
+  guarded.
 
 ## Diagnostics (`vm/diag.c`)
 

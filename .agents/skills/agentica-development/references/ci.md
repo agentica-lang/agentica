@@ -79,8 +79,8 @@ release's `zig` install and `strip`). A new check gets a target first (in
 
 ### Refreshing stage0
 
-`bootstrap/stage0.agcb` is a checked-in stage2, the only seed of the build (over
-8 MB: refresh it only when needed). Refresh it after a change that the old
+`bootstrap/stage0.agcb` is a checked-in stage2, the only seed of the build (a
+large file: refresh it only when needed). Refresh it after a change that the old
 stage0 cannot compile or load (the `stage1` recipe says so), and before a
 release.
 
