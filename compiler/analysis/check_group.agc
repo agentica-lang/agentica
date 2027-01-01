@@ -261,10 +261,11 @@ def verdicts_by_key(group: Together.Group, loaded: Modules.Loaded, settings: Env
         Entries.enter(sound(linked, loaded, found, passed), passed, loaded, found.checked, settings, styled)
         met = met_checking(group, linked, found, keys_of(loaded), met)
         return some(Verdicts(passed: Set.new(passed), refused: refused, met: met))
-      Checker.Recovering.Done(_) -> left = Together.without(group, left, broken)
-      Checker.Recovering.Failed(_) ->
+      # Only the root that declares a `main` has its problem.
+      Checker.Recovering.Failed(problem) if problem.code != "CHECK-MAIN" ->
         met = met_declaring(group, left, broken, loaded, settings, met)
         left = Together.without(group, left, broken)
+      _ -> left = Together.without(group, left, broken)
     end
   end
 
@@ -275,7 +276,7 @@ end
 # declaration of a file it imports. The declarations are checked again for each root, with only the files that it
 # reaches, so the answer is the one of the root alone, and it is cheap: the check ends at the problem. A root that gets
 # past its declarations costs the check of the bodies too, so the search ends after `INNOCENT` of them: the problem is
-# then one of the group alone, or of the root that has it (CHECK-MAIN), though a later root could still have it.
+# then one of the group alone, though a later root could still have it.
 def met_declaring(
   group: Together.Group,
   roots: List[String],
