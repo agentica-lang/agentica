@@ -151,10 +151,12 @@ struct Ahead
   state: String
 end
 
-# The entries of the files checked so far, by place, and the trees that the check of the next file may take.
+# The entries of the files checked so far, by place, the trees that the check of the next file may take, and the
+# problems that files have in their own text, by CheckGroup.place.
 struct Progress
   entries: Map[Int, CliCheck.Entry]
   parses: Modules.Parses
+  own: Map[String, Problems.Problem] = {}
 end
 
 # The problem of a file in its own text: its place (CheckGroup.place), and whether the text does not lex or parse.
@@ -795,7 +797,7 @@ def broken_files(session: Session, places: List[Int], progress: Progress) -> Map
     case progress.entries[at]
       CliCheck.Entry.Failed(file, problem) if problem.file == file and !ROOT_CODES.include?(problem.code) ->
         key = session.settings.workspace.real_path.call(file).unwrap_or(file)
-        place = CheckGroup.place(key, problem.key_path, problem.code, problem.span)
+        place = own_place(session, progress.entries[at])
         unparsed = problem.code.start_with?("LEX-") or problem.code.start_with?("PARSE-")
         found = found.put(key, Broken(place: place, unparsed: unparsed))
       _ -> next
@@ -803,6 +805,16 @@ def broken_files(session: Session, places: List[Int], progress: Progress) -> Map
   end
 
   found
+end
+
+# The place (CheckGroup.place) of the problem of an entry that failed in its own text, else "".
+def own_place(session: Session, entry: CliCheck.Entry) -> String
+  case entry
+    CliCheck.Entry.Failed(file, problem) if problem.file == file ->
+      key = session.settings.workspace.real_path.call(file).unwrap_or(file)
+      CheckGroup.place(key, problem.key_path, problem.code, problem.span)
+    _ -> ""
+  end
 end
 
 # Adds the entries of the files of each project of `projects`. The files that one program may hold are
@@ -844,8 +856,9 @@ end
 
 # Adds the entries of the files at `places`, in the order of the run: those of `passed` pass, those of `refused` have
 # that problem, and the others are checked alone. When that gives a file the problem at the place that `met` has for
-# it, the files after it with the same place have that problem too. The run shows a problem of an imported file once
-# (`once_each`), so only the place of theirs counts, not a help that would name something else in them.
+# it, or an earlier file had that problem in its own text, the files after it with the same place have it too. The run
+# shows a problem of an imported file once (`once_each`), so only the place of theirs counts, not a help that would
+# name something else in them.
 def check_left(
   session: Session,
   paths: List[String],
@@ -855,7 +868,7 @@ def check_left(
   met: Map[String, String],
   progress: Progress,
 ) -> Progress
-  seen: Map[String, Problems.Problem] = {}
+  seen = progress.own
   for at in places
     path = paths[at]
     place = met.get(path, "")
@@ -870,8 +883,11 @@ def check_left(
       progress = progress.with(parses: found.parses)
       case found.verdict
         Core.Verdict.Rejected(problem) ->
+          own = own_place(session, entry)
           if CheckGroup.place(problem.file, problem.key_path, problem.code, problem.span) == place
             seen = seen.put(place, problem)
+          elsif own != ""
+            progress = progress.with(own: progress.own.put(own, problem))
           end
 
         _ -> seen = seen
