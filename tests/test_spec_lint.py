@@ -172,18 +172,35 @@ def suggested(path, text):
     return suggested_many(path.parent, {path.name: text})[path.name]
 
 
+def in_block(text):
+    """TEXT with all but its imports inside a module block: one line down and two columns to the right."""
+    lines = text.splitlines()
+    top = next(index for index, line in enumerate(lines) if line and not line.startswith("import "))
+    body = ["  " + line if line else line for line in lines[top:]]
+    return "\n".join([*lines[:top], "module Block", *body, "end"]) + "\n"
+
+
 def suggested_many(folder, texts):
-    """suggested() for each file name -> text of TEXTS, written in FOLDER and linted by one call."""
-    for name, text in texts.items():
+    """suggested() for each file name -> text of TEXTS, written in FOLDER and linted by one call. Each text without an
+    extern block, which a module block cannot hold, is also linted inside a module block: it must say the same there."""
+    blocks = {"block_" + name: in_block(text) for name, text in texts.items() if "\nextern " not in text}
+    for name, text in {**texts, **blocks}.items():
         (folder / name).write_text(text, encoding="utf-8")
-    document = report(lint_json(*texts, cwd=folder), 0)
+    document = report(lint_json(*texts, *blocks, cwd=folder), 0)
+    told = {entry["file"]: entry.get("suggestions", []) for entry in document["files"]}
+    assert sorted(told) == sorted([*texts, *blocks])
     found = {}
-    for entry in document["files"]:
-        codes = found.setdefault(entry["file"], {})
-        for suggestion in entry.get("suggestions", []):
-            assert suggestion["file"] == entry["file"]
+    for name in texts:
+        codes = found.setdefault(name, {})
+        for suggestion in told[name]:
+            assert suggestion["file"] == name
             codes.setdefault(suggestion["code"], []).append(start(suggestion))
-    assert sorted(found) == sorted(texts)
+        if "block_" + name in told:
+            # A span that ends with its line stops at column 1 of the next one.
+            moved = [(s["code"], s["message"], s["help"],
+                      *((line + 1, column + 2 if column > 1 else 1) for line, column in (start(s), end(s))))
+                     for s in told[name]]
+            assert [(s["code"], s["message"], s["help"], start(s), end(s)) for s in told["block_" + name]] == moved
     return found
 
 
@@ -232,6 +249,27 @@ def test_a_qualified_name_counts_from_twenty_mentions(tmp_path):
     assert suggested(tmp_path / "twenty.agc", twenty) == {"LINT-REPEATED-QUALIFIED-NAME": [where(twenty, "Db.Value")]}
 
 
+def test_a_type_of_a_module_block_of_an_imported_file_cannot_be_imported_by_name(tmp_path):
+    source = 'import Db from "db"\n\ndef f() -> Int\n' + "  Db.Inner.Msg.Get\n" * 20 + "  1\nend\n"
+    assert suggested(tmp_path / "inner.agc", source) == {}
+
+
+def test_no_import_by_name_is_suggested_when_the_file_has_the_name_and_a_bound_type_keeps_its_help(tmp_path):
+    def helps(head, kind="Mine"):
+        source = (f'import Db from "db"\n{head}\nmodule A\n  enum {kind}\n    None\n  end\n\n  def f() -> Int\n'
+                  + "    Db.Value.Null\n" * 20 + "    1\n  end\nend\n")
+        (tmp_path / "own.agc").write_text(source, encoding="utf-8")
+        told = report(lint_json("own.agc", cwd=tmp_path), 0)["files"][0]["suggestions"]
+        return [s["help"].split(" from ")[0] for s in told]
+
+    assert helps("") == ["import it by name: `import {Value}"]
+    for head in ["\nenum Value\n  None\nend\n", 'import {Value} from "other"\n', 'import {Item as Value} from "db"\n',
+                 'import Value from "other"\n']:
+        assert helps(head) == [], head
+    assert helps('import {Value} from "db"\n') == ["`Value` is already imported"]
+    assert helps('import {Value as V} from "db"\n', kind="Value") == ["`V` is already imported"]
+
+
 def test_the_help_of_a_name_that_is_imported_already_is_not_the_import_line(tmp_path):
     body = "def f() -> Int\n" + "  Db.Value.Null\n" * 20 + "  return 1\nend\n"
     helps = {}
@@ -249,6 +287,99 @@ def test_the_good_form_of_each_rule_is_quiet(tmp_path):
     document = report(lint_json("good.agc", cwd=tmp_path), 0)
     assert document["files"][0].get("suggestions", []) == []
     assert (document["ok"], document["suggestions"], document["files"][0]["ok"]) == (True, 0, True)
+
+
+def test_every_rule_says_the_same_inside_a_module_block(tmp_path):
+    docs = PRIVATE_DOCS[:PRIVATE_DOCS.index("\nextern ")]
+    found = suggested_many(tmp_path, {"bad.agc": BAD, "good.agc": GOOD, "docs.agc": docs})
+    assert (len(found["bad.agc"]), found["good.agc"], list(found["docs.agc"])) == (12, {}, ["LINT-PRIVATE-DOC"])
+
+
+BLOCKS = """import {other} from "other"
+
+module A
+  def own(n: Int) -> Int = n
+
+  def select(n: Int) -> Int = n
+
+  def kinds(e: Error) -> Result[List[Bool]]
+    return error("negative", kind: "number.negative") if e.is_a?("io.timer")
+
+    ok([e.is_a?("number.small")])
+  end
+
+  def pipes(n: Int, xs: List[Int]) -> Int
+    a = n |> own()
+    b = n |> shared()
+    c = n |> other()
+    d = xs.map(->(x) { x }).select(->(x) { x > 0 }).sum
+    A.own(A.own(shared(n)))
+  end
+end
+
+private
+
+module B
+  ## A public function of a private block.
+  def pipes(n: Int, xs: List[Int]) -> Int
+    a = n |> own()
+    xs.map(->(x) { x }).select(->(x) { x > 1 }).sum
+  end
+
+  private
+
+  ## A private function.
+  def hidden() -> Int = 1
+end
+
+host module Host
+  ## A type of the host.
+  def ask() -> Result[Result[Int]]
+end
+
+def shared(n: Int) -> Int = n
+
+def last(n: Int, e: Error) -> Result[Int]
+  return error("small", kind: "number.small") if e.is_a?("number.negative")
+
+  a = n |> own()
+  ok(A.own(A.own(shared(n))))
+end
+"""
+
+
+def test_a_block_sees_the_functions_of_its_file_and_its_own_and_no_others(tmp_path):
+    """`own` and `select` are functions in A only: elsewhere a piped one is a method. A kind created anywhere in the
+    file is known, a function of a block is a step of a pipe, and a host module has no code to judge."""
+    (tmp_path / "blocks.agc").write_text(BLOCKS, encoding="utf-8")
+    told = report(lint_json("blocks.agc", cwd=tmp_path), 0)["files"][0]["suggestions"]
+    method = [start(s) for s in told if "method call" in s["message"]]
+    assert method == [where(BLOCKS, "own()", nth=2), where(BLOCKS, "own()", nth=3)]
+    assert [(s["code"], start(s)) for s in told if start(s) not in method] == [
+        ("LINT-ERROR-KIND", where(BLOCKS, '"io.timer"')),
+        ("LINT-SINGLE-PIPE", where(BLOCKS, "own()")),
+        ("LINT-SINGLE-PIPE", where(BLOCKS, "shared()")),
+        ("LINT-SINGLE-PIPE", where(BLOCKS, "other()")),
+        ("LINT-NESTED-CALL", where(BLOCKS, "A.own(A.own")),
+        ("LINT-LAMBDA-CHAIN", where(BLOCKS, "xs.map", nth=2)),
+        ("LINT-PRIVATE-DOC", where(BLOCKS, "hidden")),
+        ("LINT-NESTED-CALL", where(BLOCKS, "A.own(A.own", nth=2)),
+    ]
+
+
+def test_a_qualified_name_counts_over_the_file_and_its_blocks_unless_a_block_has_that_name(tmp_path):
+    def text(other):
+        part = "def %s() -> Int\n" + "  Db.Value.Null\n" * 10 + "  1\nend\n"
+        block = in_block(f"enum {other}\n  None\nend\n\n" + part % "f")
+        return 'import Db from "db"\n\n' + block + "\n" + part % "g"
+
+    def linted(source):
+        (tmp_path / "names.agc").write_text(source, encoding="utf-8")
+        told = report(lint_json("names.agc", cwd=tmp_path), 0)["files"][0]["suggestions"]
+        return [(s["code"], start(s)) for s in told]
+
+    assert linted(text("Mine")) == [("LINT-REPEATED-QUALIFIED-NAME", where(text("Mine"), "Db.Value"))]
+    assert linted(text("Value")) == []
 
 
 def test_a_suggestion_exits_zero_and_strict_exits_one(tmp_path):

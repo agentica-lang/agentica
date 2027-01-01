@@ -14,7 +14,7 @@ import pytest
 from hypothesis import given, settings, strategies as st
 
 from tests.agentica_test import ROOT, SLOW, cli, compile_agc, run, run_vm, start_vm, vm_environment, write_files
-from tests.test_spec_lint import BAD, GOOD, NESTED
+from tests.test_spec_lint import BAD, GOOD, NESTED, in_block
 from tests.test_spec_partial import APP, BAD_DECLARATIONS, FIXED, MODELS as PARTIAL_MODELS
 from tests.test_spec_type_at import AGENTS, MODELS, ORDERS, where, write_agents
 
@@ -218,15 +218,15 @@ def linted(project, *files):
 
 def test_the_library_gives_the_suggestions_of_the_command_line_lint(driver, project):
     write_files(project, {"bad.agc": BAD, "nested.agc": NESTED, "good.agc": GOOD,
-                          "accents.agc": LINT_AFTER_NON_ASCII})
+                          "accents.agc": LINT_AFTER_NON_ASCII, "block.agc": in_block(BAD)})
     (project / "latin1.agc").write_bytes(b'def f() -> String = "\xe9"\n')
     # type_error.agc and missing_import.agc parse, so they are linted; parse_error.agc and latin1.agc have a diagnostic.
-    files = ["bad.agc", "nested.agc", "good.agc", "accents.agc", "type_error.agc", "missing_import.agc",
+    files = ["bad.agc", "nested.agc", "good.agc", "accents.agc", "type_error.agc", "missing_import.agc", "block.agc",
              "parse_error.agc", "latin1.agc"]
     got = library(driver, project, *(word for file in files for word in ("lint", file)))
     assert got == linted(project, *files)
     answers = [json.loads(line) for line in got[0].splitlines()]
-    assert [len(answer["suggestions"]) for answer in answers] == [12, 8, 0, 1, 0, 0]
+    assert [len(answer["suggestions"]) for answer in answers] == [12, 8, 0, 1, 0, 0, 12]
     column = where(LINT_AFTER_NON_ASCII, "flag == true")[1]
     assert answers[3]["suggestions"][0]["range"]["start"] == {"line": 2, "column": column}
     assert [json.loads(line)["code"] for line in got[1].splitlines()] == ["LEX-UNCLOSED-DELIMITER", "LEX-INVALID-UTF8"]

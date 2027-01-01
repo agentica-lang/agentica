@@ -25,12 +25,24 @@ end
 
 ## One suggestion for each qualified name that `found` holds `LIMIT` times or more, at the first place it is written.
 ## Only a name whose first part is the alias of an import counts: that is the only name that importing by name
-## shortens, and `imports` then give the path for the help.
-def suggestions(file: String, found: List[Mention], imports: List[Ast.ImportDecl]) -> List[Problems.Problem]
+## shortens, and `imports` then give the path for the help. A type of a module block of the imported file
+## (`Db.Inner.Msg`) cannot be imported by name. There is no suggestion when the import would bind a name that the file
+## has: one of `declared`, what the file and its blocks declare, or one that it imports.
+def suggestions(
+  file: String,
+  found: List[Mention],
+  imports: List[Ast.ImportDecl],
+  declared: Set[String],
+) -> List[Problems.Problem]
   counts: Map[String, Int] = {}
   firsts: Map[String, Source.Span] = {}
   aliases = alias_names(imports)
-  imported = found.select do |mention: Mention| aliases.include?(mention.name.split(".")[0]) end
+  taken = declared.union(aliases).union(imported_names(imports))
+  imported = found.select do |mention: Mention|
+    parts = mention.name.split(".")
+    parts.size == 2 and aliases.include?(parts[0])
+  end
+
   for mention in imported
     counts = counts.put(mention.name, counts.get(mention.name, 0) + 1)
     if !firsts.has_key?(mention.name) or mention.span.start.offset < firsts[mention.name].start.offset
@@ -40,11 +52,14 @@ def suggestions(file: String, found: List[Mention], imports: List[Ast.ImportDecl
 
   out: List[Problems.Problem] = []
   for name in counts.keys
-    if counts[name] >= LIMIT
-      rule = Rules.REPEATED_NAME
-      out = out.push(
-        Rules.at(file, rule.with(message: message(name, counts[name]), help: help(name, imports)), firsts[name]),
+    bound = already_bound(name, imports)
+    if counts[name] >= LIMIT and (bound.some? or !taken.include?(name.split(".").last))
+      rule = Rules.REPEATED_NAME.with(
+        message: message(name, counts[name]),
+        help: bound.unwrap_or(import_help(name, imports)),
       )
+
+      out = out.push(Rules.at(file, rule, firsts[name]))
     end
   end
 
@@ -70,28 +85,43 @@ end
 
 def message(name: String, count: Int) -> String = "#{name} is built or matched #{count} times in this file"
 
-# `import {Value} from "db"` for `Db.Value`, with the path of the import that binds `Db`; when the file already imports
-# the name from that path, the help says to write it as it is bound.
-def help(name: String, imports: List[Ast.ImportDecl]) -> String
-  parts = name.split(".")
-  local = parts[parts.size - 1]
-  path = ""
-  for item in imports
-    if item.alias == some(parts[0])
-      path = item.path
-    end
-  end
+# The names that the import lists of the file bind.
+def imported_names(imports: List[Ast.ImportDecl]) -> Set[String]
+  lists = imports.flat_map do |item: Ast.ImportDecl| item.names end
+  Set.new(lists.map do |imported: Ast.ImportName| imported.local end)
+end
 
+# The help for a name that the file already imports from the path of its alias, to write it as it is bound.
+def already_bound(name: String, imports: List[Ast.ImportDecl]) -> Optional[String]
+  path = path_of(name, imports)
   for item in imports
     if item.path == path
-      case bound_as(item, local)
-        some(bound) -> return "`#{bound}` is already imported from \"#{path}\": write it in place of `#{name}`"
-        none -> path = path
+      case bound_as(item, name.split(".").last)
+        some(bound) -> return some("`#{bound}` is already imported from \"#{path}\": write it in place of `#{name}`")
+        none -> next
       end
     end
   end
 
-  "import it by name: `import {#{local}} from \"#{path}\"` (`as V` gives a shorter name)"
+  none
+end
+
+# `import {Value} from "db"` for `Db.Value`.
+def import_help(name: String, imports: List[Ast.ImportDecl]) -> String
+  line = "import {#{name.split(".").last}} from \"#{path_of(name, imports)}\""
+  "import it by name: `#{line}` (`as V` gives a shorter name)"
+end
+
+# The path of the import that binds the alias of `name`.
+def path_of(name: String, imports: List[Ast.ImportDecl]) -> String
+  path = ""
+  for item in imports
+    if item.alias == some(name.split(".")[0])
+      path = item.path
+    end
+  end
+
+  path
 end
 
 # The name that `import {name}` of the declaration binds, `none` when it does not import `name`.

@@ -1,7 +1,8 @@
 ## `agentica lint` as a stage: the text of one file in, the suggestions of the style guide out, or the first lexer or
 ## parser diagnostic. The file is only lexed and parsed, so the rules read the syntax tree and no types: a rule that
 ## needs a type to be sure does not exist here. Every rule is a function of rule_*.agc; this file walks the tree once
-## and gives each node to them.
+## and gives each node to them. A module block is walked as its file is, with its own functions in reach too; a host
+## module has no code of its own and is not read.
 ##
 ## The walk uses a worklist, as ast_walk.agc does, and tells each node two things the rules need from above: whether it
 ## is below a loop of the same function body, and whether it is the first operand of a pipe, of a `+` chain or of a
@@ -9,6 +10,7 @@
 
 import Diag from "../diagnostics/diagnostic"
 import Problems from "../diagnostics/problem"
+import Declarations from "../modules/declarations"
 import Ast from "../syntax/ast"
 import Walk from "../syntax/ast_walk"
 import Lexer from "../syntax/lexer"
@@ -52,66 +54,48 @@ def of_program(file: String, program: Ast.Program) -> List[Problems.Problem]
   found: List[Problems.Problem] = []
   mentions: List[Qualified.Mention] = []
   kinds: List[Kinds.Seen] = []
-  imports: List[Ast.ImportDecl] = []
-  aliases = module_aliases(program)
-  functions = file_functions(program)
-  for decl in program.declarations
-    for suggestion in Decls.suggestions(file, decl)
-      found = found.push(suggestion)
+  imports = Declarations.imports_of(program.declarations)
+  blocks = Declarations.modules_of(program.declarations)
+  aliases = module_aliases(imports, blocks)
+  shared = function_names(program.declarations)
+  walked = blocks.select do |block: Ast.ModuleDecl| !block.host end
+  scopes = [program.declarations].concat(walked.map do |block: Ast.ModuleDecl| block.declarations end)
+  for declarations in scopes
+    functions = shared.union(function_names(declarations))
+    for decl in declarations
+      scan = scan_decl(file, decl, aliases, functions)
+      found = found.concat(Decls.suggestions(file, decl)).concat(scan.found)
+      mentions = mentions.concat(scan.mentions)
+      kinds = kinds.concat(scan.kinds)
     end
-
-    case decl
-      Ast.Decl.Import(node) -> imports = imports.push(node)
-      _ -> imports = imports
-    end
-
-    scan = scan_decl(file, decl, aliases, functions)
-    for suggestion in scan.found
-      found = found.push(suggestion)
-    end
-
-    for mention in scan.mentions
-      mentions = mentions.push(mention)
-    end
-
-    kinds = kinds.concat(scan.kinds)
   end
 
-  found = found.concat(Qualified.suggestions(file, mentions, imports)).concat(Kinds.suggestions(file, kinds))
+  repeated = Qualified.suggestions(file, mentions, imports, declared_names(program.declarations, blocks))
+  found = found.concat(repeated).concat(Kinds.suggestions(file, kinds))
 
   found.sort_by do |suggestion: Problems.Problem| suggestion.span.start.offset end
 end
 
-# The aliases of the modules that the file imports (`import Paths from "..."`).
-def module_aliases(program: Ast.Program) -> Set[String]
-  found: Set[String] = Set.new([])
-  for decl in program.declarations
-    case decl
-      Ast.Decl.Import(node) ->
-        case node.alias
-          some(alias) -> found = found.add(alias)
-          none -> next
-        end
-
-      _ -> next
-    end
-  end
-
-  found
+# The names whose functions are written `Name.function`: the import aliases (`import Paths from "..."`) and the module
+# blocks of the file.
+def module_aliases(imports: List[Ast.ImportDecl], blocks: List[Ast.ModuleDecl]) -> Set[String]
+  aliases = imports.flat_map do |node: Ast.ImportDecl| node.alias.to_a end
+  Set.new(aliases.concat(blocks.map do |block: Ast.ModuleDecl| block.name end))
 end
 
-# The names that a call by its bare name reaches in the file: its top-level functions, `export` or not, and the names
-# it imports by name (`import {select as pick}` binds pick). The linker sends a piped bare name to them before methods.
-def file_functions(program: Ast.Program) -> Set[String]
-  found: Set[String] = Set.new([])
-  for decl in program.declarations
-    inner = decl
-    case decl
-      Ast.Decl.Export(node) -> inner = node.declaration
-      _ -> inner = decl
-    end
+# The names that the file and its blocks declare, those of the blocks included.
+def declared_names(declarations: List[Ast.Decl], blocks: List[Ast.ModuleDecl]) -> Set[String]
+  inner = blocks.flat_map do |block: Ast.ModuleDecl| block.declarations end
+  Set.new(declarations.concat(inner).map do |decl: Ast.Decl| Declarations.name_of(decl) end)
+end
 
-    case inner
+# The names that a call by its bare name reaches among the declarations: their functions, `export` or not, and the
+# names imported by name (`import {select as pick}` binds pick). The linker sends a piped bare name to them before
+# methods.
+def function_names(declarations: List[Ast.Decl]) -> Set[String]
+  found: Set[String] = Set.new([])
+  for decl in declarations
+    case Declarations.unwrap(decl)
       Ast.Decl.Function(node) -> found = found.add(node.name)
       Ast.Decl.Import(node) ->
         for imported in node.names
