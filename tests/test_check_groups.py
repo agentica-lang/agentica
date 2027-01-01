@@ -738,6 +738,20 @@ def test_a_style_problem_of_a_module_is_not_that_of_a_file_that_reads_it_as_a_li
     assert [entry["ok"] for entry in report["files"]] == [False, True, True, True, True]
 
 
+def test_a_file_that_another_project_reads_with_other_packages_fails_there_alone(tmp_path):
+    """sub/low.agc finds another kit in its own folder than as an import of a.agc, and the two share their entries."""
+    kit = "def one() -> %s = %s\n"
+    lay_out(tmp_path, {"agc_libs/foo/kit.agc": kit % ("Int", "1"), "sub/agc_libs/foo/kit.agc": kit % ("String", '"x"'),
+                       "sub/low.agc": 'import K from "pkg/foo/kit"\n\ndef low() -> Int = K.one()\n',
+                       "sub/x.agc": "def x() -> Int = 1\n",
+                       "a.agc": 'import L from "sub/low"\n\ndef a() -> Int = L.low()\n'})
+    names = ["a.agc", "sub/low.agc", "sub/x.agc"]
+    assert refused(tmp_path, names)[1] == 1
+    edit(tmp_path / "sub/low.agc", "K.one()", "K.one() + 0")
+    report, _ = refused(tmp_path, names)
+    assert [entry["ok"] for entry in report["files"]] == [True, False, True]
+
+
 def test_a_problem_that_only_other_roots_cause_is_not_that_of_a_file(tmp_path):
     """Alone, both.agc has two host modules of one name, and the files that import one of them pass."""
     host = "host module Panel\n  def show() -> Void\nend\n\ndef one() -> Int = 1\n"
@@ -750,7 +764,7 @@ def test_a_problem_that_only_other_roots_cause_is_not_that_of_a_file(tmp_path):
 
 def test_a_broken_declaration_is_that_of_the_files_that_meet_it_first(tmp_path):
     """Alone, a.agc has the problem of low.agc, c.agc that of its own declaration and d.agc that of side.agc, which comes
-    first there. The `main` of side.agc is no problem of the files that import it, nor is a derivation that only
+    first there. The `main` of program.agc is no problem of the files that import it, nor is a derivation that only
     another root has a clash with."""
     use = 'import L from "%s"\n\ndef a() -> Int = L.one()\n'
     broken = "def one() -> Int = 1\n\ndef two(a: Void) -> Int = 1\n"

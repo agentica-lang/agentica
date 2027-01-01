@@ -3,8 +3,8 @@
 ## ever says that a file passes, or that it has only style problems and which one comes first. Every other file is left
 ## to the check of the file alone (Analysis.check_sharing), which gives the diagnostic. The group hands it the trees it
 ## parsed, and enters in the check cache the modules whose bodies passed, so those checks are cheap. It also says where
-## it saw the first problem of a file when that is in a file it imports (`met`): once the check of one file alone, this
-## one or the imported one, gave that very problem, the later files that meet it first need no check of their own.
+## it saw the first problem of a file when that is in a file it imports (`met`): once the check of one file alone gave
+## that very problem, the later files that meet it first need no check of their own.
 
 import Checker from "../check/checker"
 import Style from "../check/check_style"
@@ -129,6 +129,9 @@ ROOM = 1_048_576
 # reach it are left out for the next. Such a check costs little: it ends before the bodies. It names one problem, so a
 # group with this many of them passes no file, and each file that `met` does not have is checked alone.
 PASSES = 8
+
+# How many roots with no problem in their declarations `met_declaring` checks for one problem of the group.
+INNOCENT = 3
 
 NO_KEYS: Set[String] = Set.new([])
 NO_VERDICTS = Verdicts(passed: NO_KEYS, refused: {}, met: {})
@@ -271,8 +274,8 @@ end
 # `met` with the place of the first problem of each of `roots` that reaches a file of `broken`, when that is in a
 # declaration of a file it imports. The declarations are checked again for each root, with only the files that it
 # reaches, so the answer is the one of the root alone, and it is cheap: the check ends at the problem. A root that gets
-# past its declarations ends the search: the problem is then one of the group alone, or of the root that has it
-# (CHECK-MAIN).
+# past its declarations costs the check of the bodies too, so the search ends after `INNOCENT` of them: the problem is
+# then one of the group alone, or of the root that has it (CHECK-MAIN), though a later root could still have it.
 def met_declaring(
   group: Together.Group,
   roots: List[String],
@@ -285,12 +288,14 @@ def met_declaring(
   keys = keys_of(loaded)
   kept = Set.new(Together.without(group, roots, broken))
   found = met
+  innocent = 0
   for root in roots
+    return found if innocent == INNOCENT
     next if kept.include?(root) or broken.include?(group.modules[root].file)
 
     alone = Together.slice(group, [root])
     case Checker.check_recovering_taking(alone, settings, clean.keys, clean.constants)
-      Checker.Recovering.Done(_) -> return found
+      Checker.Recovering.Done(_) -> innocent += 1
       Checker.Recovering.Failed(problem) ->
         key = keys.get(problem.file, root)
         next if key == root or Entries.stand_in?(loaded, problem.file)
