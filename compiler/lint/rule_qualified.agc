@@ -26,7 +26,8 @@ end
 ## One suggestion for each qualified name that `found` holds `LIMIT` times or more, at the first place it is written.
 ## Only a name whose first part is the alias of an import counts: that is the only name that importing by name
 ## shortens, and `imports` then give the path for the help. A name whose import would bind one of `taken`, the names of
-## the module blocks of the file, has no suggestion: that import does not check.
+## the module blocks of the file, has no suggestion: that import does not check. Nor has a type of a module block of
+## the imported file (`Db.Inner.Msg`), which cannot be imported by name.
 def suggestions(
   file: String,
   found: List[Mention],
@@ -36,7 +37,11 @@ def suggestions(
   counts: Map[String, Int] = {}
   firsts: Map[String, Source.Span] = {}
   aliases = alias_names(imports)
-  imported = found.select do |mention: Mention| aliases.include?(mention.name.split(".")[0]) end
+  imported = found.select do |mention: Mention|
+    parts = mention.name.split(".")
+    parts.size == 2 and aliases.include?(parts[0])
+  end
+
   for mention in imported
     counts = counts.put(mention.name, counts.get(mention.name, 0) + 1)
     if !firsts.has_key?(mention.name) or mention.span.start.offset < firsts[mention.name].start.offset

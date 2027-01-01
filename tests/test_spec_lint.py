@@ -249,6 +249,11 @@ def test_a_qualified_name_counts_from_twenty_mentions(tmp_path):
     assert suggested(tmp_path / "twenty.agc", twenty) == {"LINT-REPEATED-QUALIFIED-NAME": [where(twenty, "Db.Value")]}
 
 
+def test_a_type_of_a_module_block_of_an_imported_file_cannot_be_imported_by_name(tmp_path):
+    source = 'import Db from "db"\n\ndef f() -> Int\n' + "  Db.Inner.Msg.Get\n" * 20 + "  1\nend\n"
+    assert suggested(tmp_path / "inner.agc", source) == {}
+
+
 def test_the_help_of_a_name_that_is_imported_already_is_not_the_import_line(tmp_path):
     body = "def f() -> Int\n" + "  Db.Value.Null\n" * 20 + "  return 1\nend\n"
     helps = {}

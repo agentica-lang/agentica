@@ -18,7 +18,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - After an edit, a program with `@Native(pure)` functions compiles only what the edit changes, as a program without them, and seldom starts the C compiler when no marked function, nor one that it calls, changed (#2515).
 - With a `CC` whose options need a library of the compiler (`--coverage`, `-fsanitize=...`, `-pg`), the `@Native(pure)` functions get no machine code: they run as bytecode, with the notice `AOT-UNBUILT`.
 - `agentica check` is several times faster when many files import one with a broken declaration (84 s to 18 s in a project of 339 files) (#2519).
-- `agentica lint` and `Analysis.lint` look inside `module` blocks too (#2501).
+- `agentica lint` and `Analysis.lint` look inside `module` blocks too, and no longer suggest to import by name a type that is in a block of another file (#2501).
 
 ## [0.52.0] - 2026-12-31
 
