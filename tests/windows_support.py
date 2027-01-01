@@ -27,6 +27,34 @@ def long_paths_enabled() -> bool:
         return False
 
 
+def application_manifest(path: str | Path) -> str:
+    """The application manifest in the resources of an executable file (RT_MANIFEST, resource 1), as the Windows loader
+    reads it."""
+    from ctypes import wintypes
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.LoadLibraryExW.argtypes = [wintypes.LPCWSTR, wintypes.HANDLE, wintypes.DWORD]
+    kernel32.LoadLibraryExW.restype = wintypes.HMODULE
+    kernel32.FindResourceW.argtypes = [wintypes.HMODULE, ctypes.c_void_p, ctypes.c_void_p]
+    kernel32.FindResourceW.restype = ctypes.c_void_p
+    kernel32.SizeofResource.argtypes = [wintypes.HMODULE, ctypes.c_void_p]
+    kernel32.SizeofResource.restype = wintypes.DWORD
+    kernel32.LoadResource.argtypes = [wintypes.HMODULE, ctypes.c_void_p]
+    kernel32.LoadResource.restype = ctypes.c_void_p
+    kernel32.LockResource.argtypes = [ctypes.c_void_p]
+    kernel32.LockResource.restype = ctypes.c_void_p
+    kernel32.FreeLibrary.argtypes = [wintypes.HMODULE]
+    load_library_as_datafile, rt_manifest = 0x2, 24
+    module = kernel32.LoadLibraryExW(str(path), None, load_library_as_datafile)
+    assert module, ctypes.WinError(ctypes.get_last_error())
+    try:
+        found = kernel32.FindResourceW(module, 1, rt_manifest)
+        assert found, ctypes.WinError(ctypes.get_last_error())
+        size = kernel32.SizeofResource(module, found)
+        return ctypes.string_at(kernel32.LockResource(kernel32.LoadResource(module, found)), size).decode("utf-8")
+    finally:
+        kernel32.FreeLibrary(module)
+
+
 def kernel32_file_api() -> Any:
     """Return kernel32 with correctly typed CreateFileW and CloseHandle calls."""
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)

@@ -4,15 +4,15 @@ from __future__ import annotations
 
 import ctypes
 import os
-import re
 import stat
+from xml.etree import ElementTree
 
 import pytest
 
 from tests.agentica_test import (TARGET_OS, binary, compile_agc, run_vm, start_vm, vm_environment,
                                  SKIP_HARNESS, host_only, skip_if)
 from tests.vm_os_support import compile_work_text, root, work
-from tests.windows_support import kernel32_file_api, long_paths_enabled
+from tests.windows_support import application_manifest, kernel32_file_api, long_paths_enabled
 
 # The documented Windows values: mode carries the read-only attribute only, and both owner ids are 0.
 WRITABLE_MODE = 0o666
@@ -452,32 +452,53 @@ def test_a_path_longer_than_max_path_works_exactly_when_long_paths_are_enabled(r
 
 
 @host_only(os.name != "nt", "reads the resources of the binary with the Windows loader")
-def test_the_binary_carries_a_manifest_that_declares_long_path_awareness():
+def test_the_binary_carries_a_manifest_that_declares_long_paths_and_dpi_awareness():
     """vm/agentica.rc embeds vm/agentica.manifest as the application manifest (RT_MANIFEST, resource 1). It replaces
     the default manifest of MinGW's gcc and keeps what that one asks for (asInvoker)."""
+    text = application_manifest(binary())
+    asm, ws2005, ws2016 = ("{%s}" % space for space in (
+        "urn:schemas-microsoft-com:asm.v3", "http://schemas.microsoft.com/SMI/2005/WindowsSettings",
+        "http://schemas.microsoft.com/SMI/2016/WindowsSettings"))
+    settings = ElementTree.fromstring(text.encode("utf-8")).find(f"{asm}application/{asm}windowsSettings")
+    assert {setting.tag: setting.text for setting in settings} == {
+        ws2016 + "longPathAware": "true",
+        ws2016 + "dpiAwareness": "PerMonitorV2, PerMonitor",
+        ws2005 + "dpiAware": "true/pm",
+    }
+    assert 'requestedExecutionLevel level="asInvoker"' in text
+
+
+WAITING_PROGRAM = """\
+def main() -> Void
+  puts("ready")
+  IO.flush()
+  _ = IO.gets()
+end
+"""
+
+
+@REQUIRES_WINDOWS_VM
+@host_only(os.name != "nt", "asks Windows for the DPI awareness of a process")
+def test_a_running_process_is_per_monitor_v2_dpi_aware(work, adopt):
+    """Windows ignores a setting of the manifest that it cannot read (a wrong namespace) without an error."""
     from ctypes import wintypes
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.LoadLibraryExW.argtypes = [wintypes.LPCWSTR, wintypes.HANDLE, wintypes.DWORD]
-    kernel32.LoadLibraryExW.restype = wintypes.HMODULE
-    kernel32.FindResourceW.argtypes = [wintypes.HMODULE, ctypes.c_void_p, ctypes.c_void_p]
-    kernel32.FindResourceW.restype = ctypes.c_void_p
-    kernel32.SizeofResource.argtypes = [wintypes.HMODULE, ctypes.c_void_p]
-    kernel32.SizeofResource.restype = wintypes.DWORD
-    kernel32.LoadResource.argtypes = [wintypes.HMODULE, ctypes.c_void_p]
-    kernel32.LoadResource.restype = ctypes.c_void_p
-    kernel32.LockResource.argtypes = [ctypes.c_void_p]
-    kernel32.LockResource.restype = ctypes.c_void_p
-    kernel32.FreeLibrary.argtypes = [wintypes.HMODULE]
-    load_library_as_datafile, rt_manifest = 0x2, 24
-    module = kernel32.LoadLibraryExW(str(binary()), None, load_library_as_datafile)
-    assert module, ctypes.WinError(ctypes.get_last_error())
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.GetDpiAwarenessContextForProcess.argtypes = [wintypes.HANDLE]
+    user32.GetDpiAwarenessContextForProcess.restype = ctypes.c_void_p
+    user32.AreDpiAwarenessContextsEqual.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    process_query_limited_information, per_monitor_aware_v2 = 0x1000, ctypes.c_void_p(-4)
+    child = adopt(start_vm(compile_work_text(work, WAITING_PROGRAM, "windows-dpi"), stdin=True))
+    assert child.next_line() == "ready"
+    process = kernel32.OpenProcess(process_query_limited_information, False, child.process.pid)
+    assert process, ctypes.WinError(ctypes.get_last_error())
     try:
-        found = kernel32.FindResourceW(module, 1, rt_manifest)
-        assert found, ctypes.WinError(ctypes.get_last_error())
-        size = kernel32.SizeofResource(module, found)
-        text = ctypes.string_at(kernel32.LockResource(kernel32.LoadResource(module, found)), size).decode("utf-8")
+        context = user32.GetDpiAwarenessContextForProcess(process)
+        assert user32.AreDpiAwarenessContextsEqual(context, per_monitor_aware_v2), context
     finally:
-        kernel32.FreeLibrary(module)
-    assert re.search(r"<ws2:longPathAware>\s*true\s*</ws2:longPathAware>", text), text
-    assert 'xmlns:ws2="http://schemas.microsoft.com/SMI/2016/WindowsSettings"' in text
-    assert 'requestedExecutionLevel level="asInvoker"' in text
+        kernel32.CloseHandle(process)
+        child.close_stdin()
+    assert child.wait() == 0

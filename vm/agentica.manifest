@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<!-- The application manifest of agentica.exe (vm/agentica.rc). It keeps what the default manifest of MinGW's gcc says
-     (run as the invoker, Windows Vista to 10 and later) and adds longPathAware: with it, and with LongPathsEnabled set
-     to 1 in the registry, Windows lifts the MAX_PATH limit for the process. -->
+<!-- The application manifest of agentica.exe (vm/agentica.rc); a built program, a copy of it, carries it too. It
+     keeps what the default manifest of MinGW's gcc says (run as the invoker, Windows Vista to 10 and later) and adds:
+     longPathAware: with LongPathsEnabled set to 1 in the registry, Windows lifts the MAX_PATH limit for the process.
+     dpiAwareness: aware per monitor, so Windows does not stretch windows and dialogs on a scaled screen (version 2
+     from Windows 10 1703, version 1 on 1607).
+     dpiAware: the same for older Windows (per monitor on 8.1, system DPI on 7 and 8). -->
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
@@ -22,6 +25,8 @@
   <application xmlns="urn:schemas-microsoft-com:asm.v3">
     <windowsSettings xmlns:ws2="http://schemas.microsoft.com/SMI/2016/WindowsSettings">
       <ws2:longPathAware>true</ws2:longPathAware>
+      <ws2:dpiAwareness>PerMonitorV2, PerMonitor</ws2:dpiAwareness>
+      <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
     </windowsSettings>
   </application>
 </assembly>
