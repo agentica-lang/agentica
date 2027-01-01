@@ -8,6 +8,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.53.0] - 2027-01-01
+
 ### Added
 
 - `agentica build --exe` puts the machine code of the `@Native(pure)` functions in the file, which runs it with no C compiler on any 64-bit processor of the same kind; `BUILD-AOT` now says why a file has only bytecode (#2482).
@@ -15,14 +17,14 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- After an edit, a program with `@Native(pure)` functions compiles only what the edit changes, as a program without them, and seldom starts the C compiler when no marked function, nor one that it calls, changed (#2515).
-- With a `CC` whose options need a library of the compiler (`--coverage`, `-fsanitize=...`, `-pg`), the `@Native(pure)` functions get no machine code: they run as bytecode, with the notice `AOT-UNBUILT`.
-- `agentica check` is several times faster when many files import one with a broken declaration (84 s to 18 s in a project of 339 files) (#2519).
-- `agentica lint` and `Analysis.lint` look inside `module` blocks too, and no longer suggest an import by name that does not check: of a type in a block of another file, or of a name that the file already has (#2501).
+- After an edit, a program with `@Native(pure)` functions compiles only what the edit changes, and seldom starts the C compiler when no marked function, nor one that it calls, changed (#2515).
+- With a `CC` whose options need a library of the compiler (`--coverage`, `-fsanitize=...`, `-pg`), the `@Native(pure)` functions run as bytecode, with the notice `AOT-UNBUILT`.
+- `agentica check` is several times faster when many files import one with a broken declaration: 84 s to 18 s in a project of 339 files (#2519).
+- `agentica lint` and `Analysis.lint` look inside `module` blocks too, and no longer suggest an import by name that does not check (#2501).
 
 ### Fixed
 
-- Windows: `agentica.exe` and the programs of `build --exe` declare per-monitor DPI awareness, so Windows no longer stretches their windows and dialogs on a scaled screen; a program that draws its own windows and does not handle DPI now shows them small instead of blurry (#2496).
+- Windows: `agentica.exe` and the programs of `build --exe` declare per-monitor DPI awareness, so Windows no longer stretches their windows and dialogs on a scaled screen. A program that draws its own windows and does not handle DPI now shows them small instead of blurry (#2496).
 
 ## [0.52.0] - 2026-12-31
 
@@ -2294,7 +2296,8 @@ First release of Agentica, a statically typed language designed for AI agents.
 - `main` returns `Void`; maps preserve insertion order and support fallible
   lookups.
 
-[unreleased]: https://github.com/agentica-lang/agentica/compare/0.52.0...HEAD
+[unreleased]: https://github.com/agentica-lang/agentica/compare/0.53.0...HEAD
+[0.53.0]: https://github.com/agentica-lang/agentica/compare/0.52.0...0.53.0
 [0.52.0]: https://github.com/agentica-lang/agentica/compare/0.51.0...0.52.0
 [0.51.0]: https://github.com/agentica-lang/agentica/compare/0.50.1...0.51.0
 [0.50.1]: https://github.com/agentica-lang/agentica/compare/0.50.0...0.50.1
