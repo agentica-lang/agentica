@@ -11,8 +11,8 @@ import Shape from "shape"
 
 ## The suggestions for `expr`. `chained` is true when it is the first operand of a pipe, of a `+` chain or of a call
 ## that is a step (step?): the expression above it judged the whole chain, so it must not be judged again as a chain of
-## its own. `aliases` are the module aliases that the file imports, and `functions` the names of its top-level
-## functions and the names it imports by name.
+## its own. `aliases` are the module aliases that the file imports and the names of its module blocks, and `functions`
+## the names of its top-level functions, those of the block that holds `expr`, and the names it imports by name.
 def suggestions(
   file: String,
   expr: Ast.Expr,
@@ -32,10 +32,10 @@ def suggestions(
 end
 
 ## Whether a pipe could pass the first argument of the call to its function: a plain call with arguments, to a
-## function of the file or of a module it imports by alias (`f(x)`, `Paths.join(x, y)`), not a builtin (`puts`, `ok`,
-## `List.map`), and not a variant (`Domain.Some(x)`: the member after the alias starts with a capital). Any other
-## qualified name is a method of a constant, a type or a value (`ROWS.concat(x)`, `Mod.LIMIT.concat(x)`), or a
-## variant, and its first argument is not its receiver.
+## function of the file, of a module block of it or of a module it imports by alias (`f(x)`, `Paths.join(x, y)`), not
+## a builtin (`puts`, `ok`, `List.map`), and not a variant (`Domain.Some(x)`: the member after the alias starts with a
+## capital). Any other qualified name is a method of a constant, a type or a value (`ROWS.concat(x)`,
+## `Mod.LIMIT.concat(x)`), or a variant, and its first argument is not its receiver.
 def step?(node: Ast.Call, aliases: Set[String]) -> Bool
   return false if node.piped or node.args.size == 0 or ENTRIES.has_key?(node.name)
 

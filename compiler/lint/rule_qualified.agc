@@ -25,8 +25,14 @@ end
 
 ## One suggestion for each qualified name that `found` holds `LIMIT` times or more, at the first place it is written.
 ## Only a name whose first part is the alias of an import counts: that is the only name that importing by name
-## shortens, and `imports` then give the path for the help.
-def suggestions(file: String, found: List[Mention], imports: List[Ast.ImportDecl]) -> List[Problems.Problem]
+## shortens, and `imports` then give the path for the help. A name whose import would bind one of `taken`, the names of
+## the module blocks of the file, has no suggestion: that import does not check.
+def suggestions(
+  file: String,
+  found: List[Mention],
+  imports: List[Ast.ImportDecl],
+  taken: Set[String],
+) -> List[Problems.Problem]
   counts: Map[String, Int] = {}
   firsts: Map[String, Source.Span] = {}
   aliases = alias_names(imports)
@@ -40,7 +46,7 @@ def suggestions(file: String, found: List[Mention], imports: List[Ast.ImportDecl
 
   out: List[Problems.Problem] = []
   for name in counts.keys
-    if counts[name] >= LIMIT
+    if counts[name] >= LIMIT and !taken.include?(name.split(".").last)
       rule = Rules.REPEATED_NAME
       out = out.push(
         Rules.at(file, rule.with(message: message(name, counts[name]), help: help(name, imports)), firsts[name]),
