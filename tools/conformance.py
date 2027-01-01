@@ -91,7 +91,7 @@ _NEEDS_MACOS = MACOS_ONLY_MODULES | {"tests/test_exe_macho.py", "tests/test_cli_
 # connects a UDP socket to the any address or names its loopback interface lo (one case of tests/test_vm_udp.py,
 # which Windows skips too); the other systems
 # lack the Windows-only modules above and the search of NAME.com and NAME.exe in PATH (tests/test_bytecode_cache.py)
-# and the file signatures of Windows (tests/test_cli_build.py);
+# and the file signatures of Windows and the resources of a built file (tests/test_cli_build.py);
 # Windows and macOS do not drop the SYN of a connect to a full
 # accept queue, so that one case of tests/test_vm_http_timeouts.py skips there (its https case, a server that never
 # speaks, runs everywhere); a system with no IPv6 loopback skips the ::1 case of tests/test_vm_http_connect_to.py.

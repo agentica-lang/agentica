@@ -18,6 +18,7 @@ from tests.agentica_test import (FIXTURES, ROOT, SKIP_HOST_ONLY, TARGET_OS, WIND
 from tests.test_cli_aot import HEAD, MAIN as MARKED_MAIN, OUTPUT, Project, codes, notices
 from tests.test_vm_carried import HEAD as IMAGE_HEAD, MAGIC, SLOT
 from tests.test_vm_native import LIBM, NATIVE_CALLS
+from tests.windows_support import application_manifest
 
 SUFFIX = ".exe" if WINDOWS else ""
 MACOS = TARGET_OS == "darwin"
@@ -172,6 +173,11 @@ def powershell(script, signed):
                env=vm_environment({"SIGNED": signed, "PSMODULEPATH": None}))
     assert done.code == 0, done
     return done.stdout.strip()
+
+
+@host_only(os.name != "nt", "reads the resources of a file with the Windows loader")
+def test_a_built_file_keeps_the_application_manifest(built):
+    assert application_manifest(built[0]) == application_manifest(binary())
 
 
 @host_only(not WINDOWS, "only Windows has signatures in its executable files")

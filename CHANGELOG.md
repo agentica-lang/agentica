@@ -20,6 +20,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - `agentica check` is several times faster when many files import one with a broken declaration (84 s to 18 s in a project of 339 files) (#2519).
 - `agentica lint` and `Analysis.lint` look inside `module` blocks too, and no longer suggest an import by name that does not check: of a type in a block of another file, or of a name that the file already has (#2501).
 
+### Fixed
+
+- Windows: `agentica.exe` and the programs of `build --exe` declare per-monitor DPI awareness, so Windows no longer stretches their windows and dialogs on a scaled screen; a program that draws its own windows and does not handle DPI now shows them small instead of blurry (#2496).
+
 ## [0.52.0] - 2026-12-31
 
 ### Added

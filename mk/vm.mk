@@ -370,7 +370,8 @@ VM_OBJ := $(VM_BUILD)/obj
 VM_OBJS := $(patsubst vm/%.c,$(VM_OBJ)/%.o,$(VM_SRC)) $(if $(VM_ASMJIT),$(VM_OBJ)/jit/asmjit_emit.o)
 VM_OBJ_STAMP := $(VM_BUILD)/obj-flags
 # The resources of agentica.exe (Windows only): the application manifest of vm/agentica.manifest, which declares
-# longPathAware, compiled by windres. It replaces the default manifest that MinGW's gcc links, and keeps what that one says.
+# longPathAware and DPI awareness, compiled by windres. It replaces the default manifest that MinGW's gcc links, and
+# keeps what that one says.
 # WINDRES follows CC: x86_64-w64-mingw32-gcc gives x86_64-w64-mingw32-windres.
 VM_RES := $(if $(filter Windows_NT,$(VM_OS)),$(VM_OBJ)/agentica-res.o)
 WINDRES ?= $(patsubst %gcc,%windres,$(patsubst %clang,%windres,$(VM_CC)))
