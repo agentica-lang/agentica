@@ -254,6 +254,22 @@ def test_a_type_of_a_module_block_of_an_imported_file_cannot_be_imported_by_name
     assert suggested(tmp_path / "inner.agc", source) == {}
 
 
+def test_no_import_by_name_is_suggested_when_the_file_has_the_name_and_a_bound_type_keeps_its_help(tmp_path):
+    def helps(head, kind="Mine"):
+        source = (f'import Db from "db"\n{head}\nmodule A\n  enum {kind}\n    None\n  end\n\n  def f() -> Int\n'
+                  + "    Db.Value.Null\n" * 20 + "    1\n  end\nend\n")
+        (tmp_path / "own.agc").write_text(source, encoding="utf-8")
+        told = report(lint_json("own.agc", cwd=tmp_path), 0)["files"][0]["suggestions"]
+        return [s["help"].split(" from ")[0] for s in told]
+
+    assert helps("") == ["import it by name: `import {Value}"]
+    for head in ["\nenum Value\n  None\nend\n", 'import {Value} from "other"\n', 'import {Item as Value} from "db"\n',
+                 'import Value from "other"\n']:
+        assert helps(head) == [], head
+    assert helps('import {Value} from "db"\n') == ["`Value` is already imported"]
+    assert helps('import {Value as V} from "db"\n', kind="Value") == ["`V` is already imported"]
+
+
 def test_the_help_of_a_name_that_is_imported_already_is_not_the_import_line(tmp_path):
     body = "def f() -> Int\n" + "  Db.Value.Null\n" * 20 + "  return 1\nend\n"
     helps = {}

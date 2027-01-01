@@ -70,7 +70,7 @@ def of_program(file: String, program: Ast.Program) -> List[Problems.Problem]
     end
   end
 
-  repeated = Qualified.suggestions(file, mentions, imports, block_names(blocks))
+  repeated = Qualified.suggestions(file, mentions, imports, declared_names(program.declarations, blocks))
   found = found.concat(repeated).concat(Kinds.suggestions(file, kinds))
 
   found.sort_by do |suggestion: Problems.Problem| suggestion.span.start.offset end
@@ -83,13 +83,10 @@ def module_aliases(imports: List[Ast.ImportDecl], blocks: List[Ast.ModuleDecl]) 
   Set.new(aliases.concat(blocks.map do |block: Ast.ModuleDecl| block.name end))
 end
 
-# The names of the blocks and of what they declare: the file cannot import a name that one of them has.
-def block_names(blocks: List[Ast.ModuleDecl]) -> Set[String]
-  names = blocks.flat_map do |block: Ast.ModuleDecl|
-    [block.name].concat(block.declarations.map do |decl: Ast.Decl| Declarations.name_of(decl) end)
-  end
-
-  Set.new(names)
+# The names that the file and its blocks declare, those of the blocks included.
+def declared_names(declarations: List[Ast.Decl], blocks: List[Ast.ModuleDecl]) -> Set[String]
+  inner = blocks.flat_map do |block: Ast.ModuleDecl| block.declarations end
+  Set.new(declarations.concat(inner).map do |decl: Ast.Decl| Declarations.name_of(decl) end)
 end
 
 # The names that a call by its bare name reaches among the declarations: their functions, `export` or not, and the

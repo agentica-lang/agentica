@@ -2,7 +2,7 @@
 title: Línea de comandos
 weight: 3
 description: Cada comando, opción y caché del programa agentica.
-source_hash: "a6b9bd119d95"
+source_hash: "25178f1605c0"
 ---
 
 El programa `agentica` ejecuta, comprueba y consulta programas de Agentica. Cada sección de abajo es un comando o un grupo de opciones. Para tu primer programa, mira [Primeros pasos](/getting-started/). `agentica COMMAND --help` (o `-h`) imprime el uso y las opciones de un comando, y `agentica --help` la lista de comandos y las opciones que van antes de ellos.
@@ -73,7 +73,7 @@ lint: 1 suggestion in 1 of 12 files
 | `LINT-NEGATED-ELSE` | el caso positivo primero, no `if not x` con un `else` |
 | `LINT-BOOL-COMPARE` | `if done`, no `if done == true` |
 | `LINT-SINGLE-PIPE` | una llamada simple, no `x \|> f()` con un solo paso |
-| `LINT-NESTED-CALL` | un pipe para tres llamadas anidadas en primera posición, `h(g(f(x)))`, cuando las dos externas son funciones del archivo o de un módulo que importa, no integrados; un `try` se queda en su paso (`\|> try h()`) |
+| `LINT-NESTED-CALL` | un pipe para tres llamadas anidadas en primera posición, `h(g(f(x)))`, cuando las dos externas son funciones del archivo, de uno de sus bloques de módulo o de un módulo que importa, no integrados; un `try` se queda en su paso (`\|> try h()`) |
 | `LINT-LAMBDA-CHAIN` | un pipe hacia métodos, `xs \|> map(->(x) { ... }) \|> sum()`, para un encadenamiento de métodos de tres o más pasos desde el primero que pasa una lambda; un nombre sin argumentos cuenta solo como último paso |
 | `LINT-TO-S-CONCAT` | interpolación, no `"n=" + n.to_s` |
 | `LINT-STRING-APPEND-IN-LOOP` | `push` y un solo `join`, no `s = s + piece` en un bucle `for` o `while`, que copia el texto en cada iteración |
