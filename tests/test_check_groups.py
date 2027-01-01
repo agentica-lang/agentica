@@ -738,6 +738,20 @@ def test_a_style_problem_of_a_module_is_not_that_of_a_file_that_reads_it_as_a_li
     assert [entry["ok"] for entry in report["files"]] == [False, True, True, True, True]
 
 
+def test_a_file_that_another_project_reads_with_other_packages_fails_there_alone(tmp_path):
+    """sub/low.agc finds another kit in its own folder than as an import of a.agc, and the two share their entries."""
+    kit = "def one() -> %s = %s\n"
+    lay_out(tmp_path, {"agc_libs/foo/kit.agc": kit % ("Int", "1"), "sub/agc_libs/foo/kit.agc": kit % ("String", '"x"'),
+                       "sub/low.agc": 'import K from "pkg/foo/kit"\n\ndef low() -> Int = K.one()\n',
+                       "sub/x.agc": "def x() -> Int = 1\n",
+                       "a.agc": 'import L from "sub/low"\n\ndef a() -> Int = L.low()\n'})
+    names = ["a.agc", "sub/low.agc", "sub/x.agc"]
+    assert refused(tmp_path, names)[1] == 1
+    edit(tmp_path / "sub/low.agc", "K.one()", "K.one() + 0")
+    report, _ = refused(tmp_path, names)
+    assert [entry["ok"] for entry in report["files"]] == [True, False, True]
+
+
 def test_a_problem_that_only_other_roots_cause_is_not_that_of_a_file(tmp_path):
     """Alone, both.agc has two host modules of one name, and the files that import one of them pass."""
     host = "host module Panel\n  def show() -> Void\nend\n\ndef one() -> Int = 1\n"
@@ -746,6 +760,25 @@ def test_a_problem_that_only_other_roots_cause_is_not_that_of_a_file(tmp_path):
                        "both.agc": 'import X from "x"\nimport Y from "y"\n\ndef b() -> Int = X.one() + Y.one()\n'})
     report = together_as_alone(tmp_path, ["a.agc", "both.agc", "c.agc", "d.agc"])
     assert [entry["ok"] for entry in report["files"]] == [True, False, True, True]
+
+
+def test_a_broken_declaration_is_that_of_the_files_that_meet_it_first(tmp_path):
+    """Alone, a.agc has the problem of low.agc, c.agc that of its own declaration and d.agc that of side.agc, which comes
+    first there. The `main` of program.agc is no problem of the files that import it, nor is a derivation that only
+    another root has a clash with."""
+    use = 'import L from "%s"\n\ndef a() -> Int = L.one()\n'
+    broken = "def one() -> Int = 1\n\ndef two(a: Void) -> Int = 1\n"
+    lay_out(tmp_path, {
+        "low.agc": broken, "side.agc": broken, "program.agc": "def one() -> Int = 1\n\ndef main() -> Int = 1\n",
+        "value.agc": "def one() -> Int = 1\n\n@Derivation(left)\ndef made[T](value: T) -> Int = 1\n",
+        "type.agc": 'def one() -> Int = 1\n\n@Derivation(right)\ndef made[T]() -> Result[T] = error("no")\n',
+        "a.agc": use % "low", "b.agc": use % "low", "c.agc": use % "low" + "\ndef two(a: Void) -> Int = 1\n",
+        "d.agc": 'import S from "side"\nimport L from "low"\n\ndef a() -> Int = S.one() + L.one()\n',
+        "e.agc": use % "program", "f.agc": use % "value", "g.agc": use % "type", "h.agc": use % "type"})
+    report = together_as_alone(tmp_path, [*("%s.agc" % name for name in "abcdefgh"), "low.agc", "side.agc"])
+    found = {entry["file"]: entry.get("imports", entry["ok"]) for entry in report["files"]}
+    assert found == {"a.agc": "low.agc", "b.agc": "low.agc", "c.agc": False, "d.agc": "side.agc", "e.agc": True,
+                     "f.agc": True, "g.agc": True, "h.agc": True, "low.agc": False, "side.agc": False}
 
 
 def roots_kept(root):
@@ -1024,6 +1057,40 @@ def test_an_error_in_a_shared_module_is_found_once(tmp_path, old, new):
     assert steps(tmp_path, "empty", True, *names) < first * 1.25
     # The importers alone: the run finds the module broken by itself.
     assert steps(tmp_path, "b", True, *names[1:]) < first * 1.25
+
+
+def test_a_broken_declaration_in_a_shared_module_is_found_once(tmp_path):
+    """Counted in VM steps. A run costs no more than one with no error, after an edit and with an empty cache: the files
+    that reach the declaration are not checked alone."""
+    mids = range(10)
+    lay_out(tmp_path, {
+        "low.agc": "def low() -> Int = 1\n",
+        **{"m%d.agc" % i: 'import Low from "low"\n\ndef low() -> Int = Low.low()\n\n' + wide("f", 60) for i in mids},
+        **{"u%d.agc" % i: "".join('import M%d from "m%d"\n' % (at, at) for at in mids) + "\ndef u() -> Int = "
+           + " + ".join("M%d.low()" % at for at in mids) + "\n" for i in range(40)}})
+    names = ["low.agc", *("m%d.agc" % i for i in mids), *("u%d.agc" % i for i in range(40))]
+    first = steps(tmp_path, "b", False, *names)
+    edit(tmp_path / "low.agc", "= 1\n", "= 1\n\ndef two(a: Void) -> Int = 1\n")
+    assert steps(tmp_path, "b", True, *names) < first * 1.25
+    assert steps(tmp_path, "empty", True, *names) < first * 1.25
+    # The importers alone: the run finds the module broken by itself.
+    assert steps(tmp_path, "b", True, *names[1:]) < first * 1.25
+
+
+def test_files_that_do_not_have_the_problem_leave_the_search_for_the_others_on(tmp_path):
+    """Counted in VM steps. The derivations clash in the files that import both modules, and the first two files that
+    reach type.agc, where the group reports it, import no other."""
+    lay_out(tmp_path, {
+        "value.agc": "def one() -> Int = 1\n\n@Derivation(left)\ndef made[T](value: T) -> Int = 1\n",
+        "type.agc": "def one() -> Int = 1\n",
+        "mid.agc": 'import V from "value"\nimport T from "type"\n\ndef low() -> Int = V.one() + T.one()\n\n'
+                   + wide("f", 600),
+        **{"t%d.agc" % i: 'import T from "type"\n\ndef t() -> Int = T.one()\n' for i in range(2)},
+        **{"u%d.agc" % i: 'import M from "mid"\n\ndef u() -> Int = M.low()\n' for i in range(40)}})
+    names = ["value.agc", "t0.agc", "t1.agc", *("u%d.agc" % i for i in range(40))]
+    first = steps(tmp_path, "b", False, *names)
+    edit(tmp_path / "type.agc", "= 1\n", '= 1\n\n@Derivation(right)\ndef made[T]() -> Result[T] = error("no")\n')
+    assert steps(tmp_path, "empty", True, *names) < first * 1.25
 
 
 def test_a_table_of_constants_costs_the_same_for_a_large_type(tmp_path):

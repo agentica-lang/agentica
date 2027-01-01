@@ -127,8 +127,11 @@ ROOM = 1_048_576
 
 # How many times a group is checked. A problem that is not in the body of a function ends the check, so the roots that
 # reach it are left out for the next. Such a check costs little: it ends before the bodies. It names one problem, so a
-# group with this many of them passes no file, and each file is checked alone.
+# group with this many of them passes no file, and each file that `met` does not have is checked alone.
 PASSES = 8
+
+# How many roots with no problem in their declarations `met_declaring` checks for one problem of the group.
+INNOCENT = 3
 
 NO_KEYS: Set[String] = Set.new([])
 NO_VERDICTS = Verdicts(passed: NO_KEYS, refused: {}, met: {})
@@ -233,8 +236,9 @@ end
 def verdicts_by_key(group: Together.Group, loaded: Modules.Loaded, settings: Env.Settings) -> Optional[Verdicts]
   clean = Entries.clean_of(loaded)
   left = fitting(group, loaded)
+  met: Map[String, String] = {}
   for _ in 0...PASSES
-    return some(NO_VERDICTS) if left.empty?
+    return some(NO_VERDICTS.with(met: met)) if left.empty?
 
     linked = Together.slice(group, left)
     recovering = Checker.check_recovering_taking(linked, settings, clean.keys, clean.constants)
@@ -246,7 +250,7 @@ def verdicts_by_key(group: Together.Group, loaded: Modules.Loaded, settings: Env
 
     return none if broken.to_a.any? do |file: String| Entries.stand_in?(loaded, file) end
 
-    return some(NO_VERDICTS) if !known?(linked, broken)
+    return some(NO_VERDICTS.with(met: met)) if !known?(linked, broken)
 
     case recovering
       Checker.Recovering.Done(found) if !found.problems.any?(&over_budget?) ->
@@ -255,23 +259,64 @@ def verdicts_by_key(group: Together.Group, loaded: Modules.Loaded, settings: Env
         refused = first_styles(group, checked, style_problems(linked, styled))
         passed = checked.select do |root: String| !refused.has_key?(root) end
         Entries.enter(sound(linked, loaded, found, passed), passed, loaded, found.checked, settings, styled)
-        met = met_checking(group, linked, found, keys_of(loaded))
+        met = met_checking(group, linked, found, keys_of(loaded), met)
         return some(Verdicts(passed: Set.new(passed), refused: refused, met: met))
+      # Only the root that declares a `main` has its problem.
+      Checker.Recovering.Failed(problem) if problem.code != "CHECK-MAIN" ->
+        met = met_declaring(group, left, broken, loaded, settings, met)
+        left = Together.without(group, left, broken)
       _ -> left = Together.without(group, left, broken)
     end
   end
 
-  some(NO_VERDICTS)
+  some(NO_VERDICTS.with(met: met))
 end
 
-# The place of the first problem of each root of `linked` that has it in the body of a function of a file it imports.
-# The declarations of all these files passed, and the check of a root alone goes on to the bodies in the order of
-# `reached`, before the instances of the templates.
+# `met` with the place of the first problem of each of `roots` that reaches a file of `broken`, when that is in a
+# declaration of a file it imports. The declarations are checked again for each root, with only the files that it
+# reaches, so the answer is the one of the root alone, and it is cheap: the check ends at the problem. A root that gets
+# past its declarations costs the check of the bodies too, so the search ends after `INNOCENT` of them: the problem is
+# then one of the group alone, though a later root could still have it.
+def met_declaring(
+  group: Together.Group,
+  roots: List[String],
+  broken: Set[String],
+  loaded: Modules.Loaded,
+  settings: Env.Settings,
+  met: Map[String, String],
+) -> Map[String, String]
+  clean = Entries.clean_of(loaded)
+  keys = keys_of(loaded)
+  kept = Set.new(Together.without(group, roots, broken))
+  found = met
+  innocent = 0
+  for root in roots
+    return found if innocent == INNOCENT
+    next if kept.include?(root) or broken.include?(group.modules[root].file)
+
+    alone = Together.slice(group, [root])
+    case Checker.check_recovering_taking(alone, settings, clean.keys, clean.constants)
+      Checker.Recovering.Done(_) -> innocent += 1
+      Checker.Recovering.Failed(problem) ->
+        key = keys.get(problem.file, root)
+        next if key == root or Entries.stand_in?(loaded, problem.file)
+
+        found = found.put(root, place(key, problem.key_path, problem.code, problem.span))
+    end
+  end
+
+  found
+end
+
+# `known` with the place of the first problem of each root of `linked` that has it in the body of a function of a file
+# it imports. The declarations of all these files passed, and the check of a root alone goes on to the bodies in the
+# order of `reached`, before the instances of the templates.
 def met_checking(
   group: Together.Group,
   linked: Linker.Linked,
   found: Checker.Recovered,
   keys: Map[String, String],
+  known: Map[String, String],
 ) -> Map[String, String]
   # The problems of the bodies come first in both lists, one for each name.
   problems: Map[String, Problems.Problem] = {}
@@ -295,7 +340,7 @@ def met_checking(
     end
   end
 
-  met: Map[String, String] = {}
+  met = known
   for root in linked.roots
     first = group.reached[root].find do |key: String| places.has_key?(key) end
     case first
