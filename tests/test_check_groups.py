@@ -1077,6 +1077,22 @@ def test_a_broken_declaration_in_a_shared_module_is_found_once(tmp_path):
     assert steps(tmp_path, "b", True, *names[1:]) < first * 1.25
 
 
+def test_files_that_do_not_have_the_problem_leave_the_search_for_the_others_on(tmp_path):
+    """Counted in VM steps. The derivations clash in the files that import both modules, and the first two files that
+    reach type.agc, where the group reports it, import no other."""
+    lay_out(tmp_path, {
+        "value.agc": "def one() -> Int = 1\n\n@Derivation(left)\ndef made[T](value: T) -> Int = 1\n",
+        "type.agc": "def one() -> Int = 1\n",
+        "mid.agc": 'import V from "value"\nimport T from "type"\n\ndef low() -> Int = V.one() + T.one()\n\n'
+                   + wide("f", 600),
+        **{"t%d.agc" % i: 'import T from "type"\n\ndef t() -> Int = T.one()\n' for i in range(2)},
+        **{"u%d.agc" % i: 'import M from "mid"\n\ndef u() -> Int = M.low()\n' for i in range(40)}})
+    names = ["value.agc", "t0.agc", "t1.agc", *("u%d.agc" % i for i in range(40))]
+    first = steps(tmp_path, "b", False, *names)
+    edit(tmp_path / "type.agc", "= 1\n", '= 1\n\n@Derivation(right)\ndef made[T]() -> Result[T] = error("no")\n')
+    assert steps(tmp_path, "empty", True, *names) < first * 1.25
+
+
 def test_a_table_of_constants_costs_the_same_for_a_large_type(tmp_path):
     """Counted in VM steps. The check of a constant walks a type once, not once for each row."""
     rows = "ROWS = [\n" + "".join("  Kind.C%d(%d),\n" % (i % 4, i) for i in range(600)) + "]\n\nenum Kind\n"
